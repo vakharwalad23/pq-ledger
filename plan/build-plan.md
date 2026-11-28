@@ -8,7 +8,7 @@ Status: `todo` | `in-progress` | `done` | `blocked`
 
 | Session | Step | Branch | Depends on | Status | Notes |
 |---|---|---|---|---|---|
-| S01 | 1, 2 | feat/s01-setup-keygen | - | todo | |
+| S01 | 1, 2 | feat/s01-setup-keygen | - | done | Deployed at ledger.dhruvvakharwala.dev; prod keys k1 (2c01c7ad, 74b3a971) and .env secrets exist only locally, back up.<br>ML-DSA-65 sig type `0xff + "ML-DSA-65"`; vkey base64 may contain `+` (split on first two); signed-note em dash must be written `\u2014`.<br>No go.mod until S04 (go checks skipped); Artifacts namespace is implicit; email DNS records were added by hand. |
 | S02 | 3 | feat/s02-crypto-ts | 1 | todo | |
 | S03 | 5 (spike) | spike/s03-artifacts-push | 1 | todo | prove git push to Artifacts from DO before building 6 |
 | S04 | 4 | feat/s04-crypto-go | 3 | todo | |
@@ -53,7 +53,7 @@ Milestones (dev -> main, tag):
 - Workers Paid plan
 - Worker: `ledger-worker`
 - Durable Object class: `LedgerDO` (SQLite-backed, `new_sqlite_classes` migration)
-- Artifacts namespace: `ledger` (choose US or EU jurisdiction)
+- Artifacts namespace: `ledger` (no jurisdiction option in Artifacts docs)
 - Email Service: verified sending domain (`ledger@<your-domain>`)
 - Secrets Store entries:
   - `MLDSA_PRIVATE_KEY` (JWK, AKP)
@@ -219,7 +219,7 @@ Wiring:
 - `env.LEDGER` -> `LedgerDO` namespace, `idFromName(entity_id)`
 - `env.ARTIFACTS` -> Artifacts namespace binding
 - `env.EMAIL` -> Email Service binding
-- `env.SECRETS` -> Secrets Store binding
+- `env.MLDSA_PRIVATE_KEY`, `env.ED25519_PRIVATE_KEY`, `env.API_HMAC_SECRET`, `env.ADMIN_TOKEN` -> Secrets Store bindings (one per secret)
 - Validation: zod schemas for event envelope, optional `EVENT_TYPES` allowlist
 - Rate limit per entity ID
 

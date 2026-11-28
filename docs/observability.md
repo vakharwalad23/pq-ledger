@@ -6,6 +6,8 @@ See `.claude/rules/logging.md` for required fields.
 
 ## Event catalog
 
+CLI tools (keygen) log JSON lines to stderr; `request_id` is a per-run UUID.
+
 | Event | Component | Level | Key fields | Status |
 |---|---|---|---|---|
 | request_in | worker | info | request_id, method, path, entity_id | (planned) |
@@ -24,7 +26,9 @@ See `.claude/rules/logging.md` for required fields.
 | cosign_fail | witness | warn | entity_id, size, witness, error | (planned) |
 | token_issued | tokens | info | entity_id, scope, token_id, ttl, actor | (planned) |
 | token_revoked | tokens | info | entity_id, token_id, actor | (planned) |
-| key_rotated | keygen | info | old_key_id, new_key_id | (planned) |
+| keys_generated | keygen | info | request_id, key_name, key_ids, out | built |
+| key_rotated | keygen | info | request_id, alg, old_key_id, new_key_id | built |
+| keygen_fail | keygen | error | request_id, error_code, error | built |
 | verify_result | verify | info | repo, size, result, first_bad_seq | (planned) |
 
 ## Metrics

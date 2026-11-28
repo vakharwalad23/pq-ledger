@@ -57,7 +57,9 @@ All files in `.claude/rules/` apply to every task:
 ```
 pnpm install
 pnpm -r typecheck
+pnpm -r lint
 pnpm -r test
-cd apps/ledger-worker && wrangler dev
+cd apps/ledger-worker && pnpm dev
+cd tools/keygen && pnpm keygen --name <KEY_NAME>
 cd go && go vet ./... && go test -race ./...
 ```

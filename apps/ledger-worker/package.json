@@ -1,0 +1,13 @@
+{
+  "name": "@pq-ledger/ledger-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "wrangler types --strict-vars=false > /dev/null && tsc"
+  },
+  "devDependencies": {
+    "wrangler": "4.169.0"
+  }
+}
