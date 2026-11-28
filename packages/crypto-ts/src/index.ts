@@ -1,6 +1,7 @@
 export { toBase64, toHex } from "./bytes.ts";
 export { canonicalJson, type JsonValue } from "./canonical-json.ts";
 export { CryptoError } from "./errors.ts";
+export { type Hash32, asHash32, leafHash, nodeHash, sha256 } from "./hash.ts";
 export {
   SIG_TYPE_ED25519,
   SIG_TYPE_MLDSA65,
@@ -8,3 +9,14 @@ export {
   keyId,
   verifierKey,
 } from "./keyid.ts";
+export {
+  EMPTY_FRONTIER,
+  type Frontier,
+  appendLeaf,
+  consistencyProof,
+  frontierRoot,
+  inclusionProof,
+  merkleRoot,
+  verifyConsistency,
+  verifyInclusion,
+} from "./merkle.ts";

@@ -12,3 +12,7 @@ export function loadVector(name: string): unknown {
 export function hasCode(code: CryptoError["code"]): (err: unknown) => boolean {
   return (err) => err instanceof CryptoError && err.code === code;
 }
+
+export function fromHex(hex: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
+}
