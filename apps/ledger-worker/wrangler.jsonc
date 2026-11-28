@@ -4,38 +4,46 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-28",
   "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "ledger.dhruvvakharwala.dev", "custom_domain": true },
+  ],
   "durable_objects": {
     "bindings": [{ "name": "LEDGER", "class_name": "LedgerDO" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LedgerDO"] }],
   "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ledger" }],
-  "send_email": [{ "name": "EMAIL" }],
-  // store_id is set during provisioning; see README "Provision Cloudflare resources"
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["ledger@dhruvvakharwala.dev"],
+    },
+  ],
   "secrets_store_secrets": [
     {
       "binding": "MLDSA_PRIVATE_KEY",
-      "store_id": "STORE_ID",
+      "store_id": "0a9a9f64a77b466ba6a9b911236e1c4c",
       "secret_name": "MLDSA_PRIVATE_KEY",
     },
     {
       "binding": "ED25519_PRIVATE_KEY",
-      "store_id": "STORE_ID",
+      "store_id": "0a9a9f64a77b466ba6a9b911236e1c4c",
       "secret_name": "ED25519_PRIVATE_KEY",
     },
     {
       "binding": "API_HMAC_SECRET",
-      "store_id": "STORE_ID",
+      "store_id": "0a9a9f64a77b466ba6a9b911236e1c4c",
       "secret_name": "API_HMAC_SECRET",
     },
     {
       "binding": "ADMIN_TOKEN",
-      "store_id": "STORE_ID",
+      "store_id": "0a9a9f64a77b466ba6a9b911236e1c4c",
       "secret_name": "ADMIN_TOKEN",
     },
   ],
   "vars": {
-    "ORIGIN_PREFIX": "example.com/ledger/v1/",
-    "KEY_NAME": "example.com.ledger.k1",
+    "ORIGIN_PREFIX": "dhruvvakharwala.dev/ledger/v1/",
+    "KEY_NAME": "dhruvvakharwala.dev.ledger.k1",
     "SEAL_INTERVAL_MS": "5000",
     "MAX_BATCH": "500",
     "WITNESS_EMAIL_HOUR": "9",
