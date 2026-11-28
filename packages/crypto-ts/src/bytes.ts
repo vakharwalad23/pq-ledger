@@ -1,3 +1,5 @@
+import { CryptoError } from "./errors.ts";
+
 export function concat(
   ...parts: readonly Uint8Array[]
 ): Uint8Array<ArrayBuffer> {
@@ -16,6 +18,21 @@ export function toHex(bytes: Uint8Array): string {
 
 export function toBase64(bytes: Uint8Array): string {
   return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
+}
+
+// atob accepts unpadded and whitespace-laden input; the round trip rejects every non-canonical encoding
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  let binary: string;
+  try {
+    binary = atob(text);
+  } catch {
+    throw new CryptoError("invalid_encoding", "invalid base64");
+  }
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  if (toBase64(bytes) !== text) {
+    throw new CryptoError("invalid_encoding", "non-canonical base64");
+  }
+  return bytes;
 }
 
 export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {

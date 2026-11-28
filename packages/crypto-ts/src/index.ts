@@ -1,5 +1,10 @@
-export { toBase64, toHex } from "./bytes.ts";
+export { fromBase64, toBase64, toHex } from "./bytes.ts";
 export { canonicalJson, type JsonValue } from "./canonical-json.ts";
+export {
+  type Checkpoint,
+  encodeCheckpoint,
+  parseCheckpoint,
+} from "./checkpoint.ts";
 export { CryptoError } from "./errors.ts";
 export { type Hash32, asHash32, leafHash, nodeHash, sha256 } from "./hash.ts";
 export {
