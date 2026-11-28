@@ -25,6 +25,10 @@ importers:
         version: 8.74.0(eslint@10.16.0)(typescript@6.0.3)
 
   apps/ledger-worker:
+    dependencies:
+      '@pq-ledger/crypto-ts':
+        specifier: workspace:*
+        version: link:../../packages/crypto-ts
     devDependencies:
       wrangler:
         specifier: 4.169.0
