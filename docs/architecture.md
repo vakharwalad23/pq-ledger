@@ -4,15 +4,16 @@
 
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
-| Ledger Worker | CF Worker | auth, validation, routing, public API | (planned) |
-| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | (planned) |
+| Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: config + bindings, all paths 404 |
+| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | scaffold: empty class + migration |
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | (planned) |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned) |
-| crypto-ts / crypto-go | library | canonical JSON, RFC 6962 Merkle, signed notes | (planned) |
+| crypto-ts | library | signed-note key ID + verifier key (built); canonical JSON, RFC 6962 Merkle, signed notes (planned) | partial |
+| crypto-go | library | Go parity of crypto-ts | (planned) |
 | SDKs (TS, Go) | library | app backend client | (planned) |
 | ledger-verify | Go CLI | clone, check, compare, inclusion | (planned) |
-| keygen | CLI | ML-DSA-65 + Ed25519 keys | (planned) |
+| keygen | Node CLI | ML-DSA-65 + Ed25519 keys, JWK + vkey + keys.json, rotation | built |
 
 ## Layers
 
@@ -51,8 +52,11 @@ Admin -> read token -> ledger-verify clone/check/compare -> intact or first bad 
 ### Inclusion
 App -> inclusion proof + checkpoint -> ledger-verify inclusion
 
+### Key generation
+keygen -> fresh out dir -> `private-*.jwk` (0600) + `keys/*.pub` + `keys/keys.json` -> operator loads JWKs into Secrets Store
+
 ### Key rotation
-New key -> Secrets Store -> pubkey to repos -> dual-signed checkpoint -> new key only
+keygen `--rotate old keys.json` -> new keypair + keys.json (old + new) + rotation.json -> Secrets Store -> pubkey to repos -> dual-signed checkpoint -> new key only
 
 ### Onboarding
 App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
@@ -68,3 +72,7 @@ App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
 | One DO + one repo per entity | isolation, scale, per-entity access tokens |
 | Outbound IO only in alarm | append latency independent of git/email |
 | `hash_only` payload mode | payload residency stays with the app |
+| ML-DSA-65 signed-note type `0xff \|\| "ML-DSA-65"` | C2SP assigns no byte; spec rule for unassigned types; same-name collision implies same scheme |
+| keygen runs on Node 24, zero deps | Web Crypto ML-DSA-65 + type stripping, no build step |
+| keygen refuses an existing out dir | private keys can never be overwritten |
+| Artifacts jurisdiction not set | no jurisdiction option in Artifacts docs (2026-11-28) |

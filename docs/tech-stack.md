@@ -8,79 +8,185 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | compatibility_date: TBD |
+| Version | compatibility_date 2026-11-28 |
 | Used in | apps/ledger-worker |
 | Why | edge API, bindings to DO/Artifacts/Email/Secrets |
 | How used | fetch handler, RPC to DO |
 | Alternatives considered | none (platform choice) |
 | What breaks if changed | everything runtime-side |
-| Status | GA |
-| Added | (planned) |
+| Status | GA, Workers Paid |
+| Added | 2026-11-28 |
 
 ### Durable Objects (SQLite backend)
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
+| Version | migration tag `v1` (`new_sqlite_classes: [LedgerDO]`) |
 | Used in | apps/ledger-worker (LedgerDO) |
 | Why | single-writer per entity, strong ordering, alarms |
-| How used | `ctx.storage.sql`, `transactionSync`, alarms |
+| How used | binding `LEDGER`; `ctx.storage.sql`, `transactionSync`, alarms (planned) |
 | Alternatives considered | D1 (no per-entity single writer) |
 | What breaks if changed | seq ordering guarantees |
 | Status | GA |
-| Added | (planned) |
+| Added | 2026-11-28 |
 
 ### Cloudflare Artifacts
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
-| Used in | adapters/artifacts, go/cmd/ledger-verify |
+| Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
+| Used in | apps/ledger-worker, go/cmd/ledger-verify (planned) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
-| How used | binding create/get/createToken; writes via git push |
+| How used | binding `ARTIFACTS`: create/get/createToken; writes via git push (planned) |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | beta |
-| Added | (planned) |
+| Status | open beta (wrangler 4.169.0); Workers Paid only; no jurisdiction option in docs (2026-11-28) |
+| Added | 2026-11-28 |
 
 ### Email Service
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
-| Used in | adapters/email |
+| Version | `send_email` binding |
+| Used in | apps/ledger-worker |
 | Why | witness checkpoint delivery |
-| How used | send binding |
+| How used | binding `EMAIL`, `env.EMAIL.send({ to, from, subject, text })` (planned) |
 | Alternatives considered | third-party SMTP API |
 | What breaks if changed | witness delivery |
-| Status | beta |
-| Added | (planned) |
+| Status | beta (Email Sending); sender domain must be verified |
+| Added | 2026-11-28 |
 
 ### Secrets Store
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
-| Used in | adapters/secrets |
+| Version | `secrets_store_secrets` bindings |
+| Used in | apps/ledger-worker |
 | Why | signing keys and HMAC secret off code and DO storage |
-| How used | binding get at call time |
+| How used | one binding per secret, `await env.X.get()` at call time; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
 | Alternatives considered | wrangler secrets |
 | What breaks if changed | signing, auth |
-| Status | TBD |
-| Added | (planned) |
+| Status | open beta; 64 KB per secret, 100 secrets and 1 store per account |
+| Added | 2026-11-28 |
 
 ### Compat flag: webcrypto_modern_algorithms
 | Field | Value |
 |---|---|
 | Kind | compat flag |
-| Version | - |
-| Used in | apps/ledger-worker, tools/keygen |
-| Why | native ML-DSA-65 in Web Crypto |
-| How used | `crypto.subtle.sign("ML-DSA-65", ...)` |
+| Version | opt-in, no default date |
+| Used in | apps/ledger-worker |
+| Why | native ML-DSA-65 in Web Crypto, JWK `kty: AKP` |
+| How used | `crypto.subtle.importKey("jwk", ..., "ML-DSA-65")`, `sign` |
 | Alternatives considered | WASM ML-DSA |
 | What breaks if changed | checkpoint signing |
-| Status | opt-in |
-| Added | (planned) |
+| Status | opt-in; Node-exported keygen JWKs verified to import and sign in workerd |
+| Added | 2026-11-28 |
+
+### Compat flag: nodejs_compat
+| Field | Value |
+|---|---|
+| Kind | compat flag |
+| Version | - |
+| Used in | apps/ledger-worker |
+| Why | Node APIs (Buffer etc.) needed by isomorphic-git (planned) |
+| How used | enabled in wrangler.jsonc |
+| Alternatives considered | none |
+| What breaks if changed | git push module |
+| Status | GA |
+| Added | 2026-11-28 |
+
+## Runtime and tooling
+
+### Node.js
+| Field | Value |
+|---|---|
+| Kind | runtime |
+| Version | >= 24 (`engines`), dev on 24.17.0 |
+| Used in | tools/keygen, packages/crypto-ts tests |
+| Why | runs `.ts` directly (type stripping), Web Crypto ML-DSA-65 + Ed25519, `node --test` |
+| How used | `node src/main.ts`, `node --test` |
+| Alternatives considered | tsx/ts-node (extra dep), Worker-local keygen |
+| What breaks if changed | Node < 24.7 has no ML-DSA in Web Crypto; ML-DSA is still experimental (warning suppressed) |
+| Status | GA (ML-DSA experimental) |
+| Added | 2026-11-28 |
+
+### pnpm
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 10.33.0 (`packageManager`) |
+| Used in | repo root |
+| Why | workspaces, strict node_modules |
+| How used | `pnpm-workspace.yaml`; `includeWorkspaceRoot` so `pnpm -r lint` runs root lint; `onlyBuiltDependencies: esbuild, workerd` |
+| Alternatives considered | npm workspaces |
+| What breaks if changed | install, recursive scripts |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### wrangler
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 4.169.0 |
+| Used in | apps/ledger-worker |
+| Why | dev, deploy, `wrangler types` for `Env` |
+| How used | `wrangler types --strict-vars=false` in `typecheck`; output gitignored |
+| Alternatives considered | cf CLI |
+| What breaks if changed | Artifacts local simulator needs >= 4.163.0 |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### TypeScript
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 6.0.3 |
+| Used in | all TS packages (`tsconfig.base.json`) |
+| Why | strict typing; `erasableSyntaxOnly` so Node can strip types |
+| How used | `tsc` (noEmit) per package |
+| Alternatives considered | 7.0.2 (typescript-eslint supports `<6.1` only) |
+| What breaks if changed | typescript-eslint peer range |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### ESLint + typescript-eslint
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | eslint 10.16.0, typescript-eslint 8.74.0 |
+| Used in | repo root `eslint.config.js` |
+| Why | `strictTypeChecked`, incl. `no-floating-promises` |
+| How used | `pnpm -r lint`; `node:test` `test()` allowed as known-safe call |
+| Alternatives considered | Biome (no type-aware floating promise rule) |
+| What breaks if changed | lint gate |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### Prettier
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 3.10.1 |
+| Used in | repo root |
+| Why | formatting gate |
+| How used | `prettier --check .`; `*.md` and lockfile ignored |
+| Alternatives considered | none |
+| What breaks if changed | formatting diffs |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### @types/node
+| Field | Value |
+|---|---|
+| Kind | library |
+| Version | 24.19.4 |
+| Used in | packages/crypto-ts, tools/keygen |
+| Why | Node + Web Crypto types matching Node 24 |
+| How used | `"types": ["node"]` |
+| Alternatives considered | none |
+| What breaks if changed | typecheck |
+| Status | GA |
+| Added | 2026-11-28 |
 
 ## Libraries
 
@@ -90,3 +196,17 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 
 | Date | Item | Action | Version | Reason |
 |---|---|---|---|---|
+| 2026-11-28 | Cloudflare Workers | added | - -> compat 2026-11-28 | ledger-worker |
+| 2026-11-28 | Durable Objects | added | - -> migration v1 | LedgerDO binding |
+| 2026-11-28 | Artifacts | added | - -> binding | per-entity repos |
+| 2026-11-28 | Email Service | added | - -> send_email | witness email |
+| 2026-11-28 | Secrets Store | added | - -> 4 bindings | keys, HMAC, admin token |
+| 2026-11-28 | webcrypto_modern_algorithms | added | - -> on | ML-DSA-65 |
+| 2026-11-28 | nodejs_compat | added | - -> on | isomorphic-git |
+| 2026-11-28 | Node.js | added | - -> >=24 | keygen, tests |
+| 2026-11-28 | pnpm | added | - -> 10.33.0 | workspace |
+| 2026-11-28 | wrangler | added | - -> 4.169.0 | worker tooling |
+| 2026-11-28 | TypeScript | added | - -> 6.0.3 | typecheck |
+| 2026-11-28 | eslint, typescript-eslint | added | - -> 10.16.0, 8.74.0 | lint |
+| 2026-11-28 | prettier | added | - -> 3.10.1 | format |
+| 2026-11-28 | @types/node | added | - -> 24.19.4 | Node types |

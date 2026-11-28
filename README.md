@@ -17,14 +17,49 @@ Per-entity audit ledger on Cloudflare. Every entity gets its own git repo (Cloud
 - Node 22+, pnpm
 - Go 1.26+
 
-## Setup
+## Setup (local)
 
 ```
-cp apps/ledger-worker/.dev.vars.example apps/ledger-worker/.dev.vars
 cp .env.example .env
 pnpm install
-cd apps/ledger-worker && wrangler dev
+pnpm -r typecheck        # also generates apps/ledger-worker/worker-configuration.d.ts
+pnpm -r lint
+pnpm -r test
+cd apps/ledger-worker && pnpm dev
 ```
+
+## Generate signing keys
+
+```
+cd tools/keygen
+pnpm keygen --name <KEY_NAME> [--out out] [--valid-from <ISO date>]
+pnpm keygen --name <NEW_KEY_NAME> --out out-k2 --rotate out/keys/keys.json
+```
+
+- `--out` must not exist; keygen never overwrites keys.
+- Output: `private-mldsa65.jwk`, `private-ed25519.jwk` (mode 0600, gitignored), `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub`, `keys/keys.json`, `rotation.json` (rotate only).
+- `<KEY_NAME>` must match `KEY_NAME` in `apps/ledger-worker/wrangler.jsonc`; no spaces or `+`.
+
+## Secrets (local and remote)
+
+Pipe values from files so they never land in shell history. Omit `--remote` for local dev (stored in `.wrangler/state`).
+
+```
+cd apps/ledger-worker
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name MLDSA_PRIVATE_KEY --scopes workers [--remote] < ../../tools/keygen/out/private-mldsa65.jwk
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name ED25519_PRIVATE_KEY --scopes workers [--remote] < ../../tools/keygen/out/private-ed25519.jwk
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name API_HMAC_SECRET --scopes workers [--remote]
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name ADMIN_TOKEN --scopes workers [--remote]
+```
+
+## Provision Cloudflare resources
+
+1. Workers Paid plan; `pnpm exec wrangler login`.
+2. Secrets Store: `pnpm exec wrangler secrets-store store create ledger --remote`; put its ID in every `store_id` in `wrangler.jsonc`; load the 4 secrets above with `--remote`.
+3. Artifacts: namespace `ledger` in the dashboard; check with `pnpm exec wrangler artifacts namespaces get ledger`.
+4. Email Service: verify the sending domain in the dashboard (`ledger@<your-domain>`).
+5. `wrangler.jsonc`: set `ORIGIN_PREFIX`, `KEY_NAME` to your domain; add `"routes": [{ "pattern": "ledger.<your-domain>", "custom_domain": true }]`.
+6. `pnpm deploy` from `apps/ledger-worker`.
 
 ## Verify a ledger
 
