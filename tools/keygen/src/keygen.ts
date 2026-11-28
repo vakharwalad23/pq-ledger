@@ -1,7 +1,7 @@
 import type { webcrypto } from "node:crypto";
 import {
-  SIG_TYPE_ED25519,
-  SIG_TYPE_MLDSA65,
+  SIGNATURE_ALGORITHMS,
+  type SignatureAlgorithm,
   keyId,
   toHex,
   verifierKey,
@@ -21,26 +21,14 @@ export class KeygenError extends Error {
   }
 }
 
-const ALGORITHMS = [
-  {
-    alg: "ML-DSA-65",
-    sigType: SIG_TYPE_MLDSA65,
-    publicField: "pub",
-    file: "mldsa65",
-  },
-  {
-    alg: "Ed25519",
-    sigType: SIG_TYPE_ED25519,
-    publicField: "x",
-    file: "ed25519",
-  },
-] as const;
-
-type Algorithm = (typeof ALGORITHMS)[number]["alg"];
+const KEY_FILES = {
+  "ML-DSA-65": "mldsa65",
+  Ed25519: "ed25519",
+} as const satisfies Record<SignatureAlgorithm, string>;
 
 export interface KeyEntry {
   readonly name: string;
-  readonly alg: Algorithm;
+  readonly alg: SignatureAlgorithm;
   readonly key_id: string;
   readonly vkey: string;
   readonly created_at: string;
@@ -53,7 +41,7 @@ export interface KeysManifest {
 }
 
 interface KeyChange {
-  readonly alg: Algorithm;
+  readonly alg: SignatureAlgorithm;
   readonly from_key_id: string | null;
   readonly to_key_id: string;
 }
@@ -75,7 +63,7 @@ export async function generateKeys(
   validFrom: Date,
 ): Promise<GeneratedKey[]> {
   return Promise.all(
-    ALGORITHMS.map(async ({ alg, sigType, publicField, file }) => {
+    SIGNATURE_ALGORITHMS.map(async ({ alg, sigType, publicField }) => {
       const pair = await crypto.subtle.generateKey(alg, true, [
         "sign",
         "verify",
@@ -93,7 +81,7 @@ export async function generateKeys(
         created_at: now.toISOString(),
         valid_from: validFrom.toISOString(),
       };
-      return { entry, file, privateJwk };
+      return { entry, file: KEY_FILES[alg], privateJwk };
     }),
   );
 }
@@ -130,7 +118,7 @@ function isKeyEntry(value: unknown): value is KeyEntry {
   if (typeof value !== "object" || value === null) return false;
   const entry = value as Record<string, unknown>;
   return (
-    ALGORITHMS.some(({ alg }) => alg === entry.alg) &&
+    SIGNATURE_ALGORITHMS.some(({ alg }) => alg === entry.alg) &&
     ["name", "key_id", "vkey", "created_at", "valid_from"].every(
       (field) => typeof entry[field] === "string",
     )

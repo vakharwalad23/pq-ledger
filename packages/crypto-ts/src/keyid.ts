@@ -15,6 +15,23 @@ export const SIG_TYPE_MLDSA65: Uint8Array = Uint8Array.of(
   ...encoder.encode(MLDSA65_IDENTIFIER),
 );
 
+export const SIGNATURE_ALGORITHMS = [
+  {
+    alg: "ML-DSA-65",
+    sigType: SIG_TYPE_MLDSA65,
+    jwk: { kty: "AKP", alg: "ML-DSA-65" },
+    publicField: "pub",
+  },
+  {
+    alg: "Ed25519",
+    sigType: SIG_TYPE_ED25519,
+    jwk: { kty: "OKP", crv: "Ed25519" },
+    publicField: "x",
+  },
+] as const;
+
+export type SignatureAlgorithm = (typeof SIGNATURE_ALGORITHMS)[number]["alg"];
+
 export function isValidKeyName(name: string): boolean {
   return /^[^\s+]+$/u.test(name);
 }

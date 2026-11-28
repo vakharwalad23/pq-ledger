@@ -10,6 +10,8 @@ export { type Hash32, asHash32, leafHash, nodeHash, sha256 } from "./hash.ts";
 export {
   SIG_TYPE_ED25519,
   SIG_TYPE_MLDSA65,
+  SIGNATURE_ALGORITHMS,
+  type SignatureAlgorithm,
   isValidKeyName,
   keyId,
   verifierKey,
