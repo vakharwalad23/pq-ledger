@@ -16,6 +16,7 @@ Per-entity audit ledger on Cloudflare. Every entity gets its own git repo (Cloud
 - Wrangler CLI
 - Node 24+, pnpm
 - Go 1.26+
+- git 2.32+ (worker tests, Artifacts local simulator)
 
 ## Setup (local)
 

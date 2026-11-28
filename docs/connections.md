@@ -16,14 +16,14 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 |---|---|---|---|---|---|---|
 | SDK | Worker | HTTPS JSON | HMAC `X-Ledger-Sig` + `X-Ledger-Ts` | event envelope -> receipt | retry with `event_id` idempotency | (planned) |
 | Worker | LedgerDO | DO RPC | internal | event, entity_id, request_id | error mapped to HTTP | (planned) |
-| LedgerDO | Artifacts | git smart HTTP push | write token, 300s TTL | commit: JSONL + checkpoint | retry/backoff, idempotent on toSeq | (planned) |
-| LedgerDO | Artifacts binding | binding | account | create repo, tokens, head read | surfaced as LedgerError | (planned) |
+| LedgerDO | Artifacts | git smart HTTP `POST <remote>/git-receive-pack`, `report-status`, no side-band | `Authorization: Bearer <write token>`, 300s TTL | ref update `<head or 0*40> <new> refs/heads/main` + pack of new objects | non-2xx -> `LedgerError` `git_push_http`; head moved -> `ng ... stale ref`; retry/backoff + idempotent on toSeq (planned) | adapter built, proven in prod (S03); wiring (planned) |
+| LedgerDO | Artifacts binding | binding | account | create repo, tokens, `readTree` for base trees, `log`/`readFile` readback | missing tree -> `LedgerError` `missing_git_tree` | `readTree` reader built; rest (planned) |
 | LedgerDO | Secrets Store | binding | account | ML-DSA / Ed25519 JWK | seal aborts, alert | (planned) |
 | keygen | Secrets Store | `wrangler secrets-store secret create` (manual, interactive) | wrangler login | private JWK files | operator retries | built |
 | LedgerDO | Email Service | binding | account | signed checkpoint text | retry next day | (planned) |
 | LedgerDO | External witness | HTTPS | witness key | checkpoint + consistency proof -> cosig | skip, log | (planned) |
 | Admin | Worker | HTTPS | `ADMIN_TOKEN` bearer | audit token request | 401/403 | (planned) |
-| ledger-verify | Artifacts | git clone HTTPS | read token | full repo | exit 2 | (planned) |
+| ledger-verify | Artifacts | git clone HTTPS | read token as `Authorization: Bearer` (`git -c http.extraHeader=...`) or Basic `x:<token>` | full repo | exit 2 | (planned) |
 
 ## Bindings (apps/ledger-worker/wrangler.jsonc)
 
@@ -43,7 +43,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | What | Value |
 |---|---|
 | API base | `https://ledger.dhruvvakharwala.dev` (custom domain; `workers_dev` off) |
-| Repo remote | `https://<account_id>.artifacts.cloudflare.net/git/ledger/<repo>.git` |
+| Repo remote | `https://<account_id>.artifacts.cloudflare.net/git/ledger/<repo>.git` (confirmed; new repo has no commits) |
 
 ## HTTP API (v1)
 
