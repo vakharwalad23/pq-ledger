@@ -1,0 +1,74 @@
+# Cloudflare / Wrangler
+.wrangler/
+.mf/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+wrangler.*.local.*
+
+# Env files
+.env
+.env.*
+!.env.example
+
+# Keys and secrets
+*.pem
+*.key
+*.jwk
+*.p12
+*.pfx
+*.priv
+secrets/
+keys/private/
+tools/keygen/out/
+**/private-*.json
+
+# Node / TypeScript
+node_modules/
+dist/
+build/
+out/
+coverage/
+*.tsbuildinfo
+.turbo/
+.pnpm-store/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Go
+go/bin/
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+*.prof
+vendor/
+
+# Ledger runtime artifacts
+tmp/
+demo/clones/
+*.repo/
+
+# Logs
+logs/
+*.log
+
+# Claude local
+.claude/settings.local.json
+CLAUDE.local.md
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo

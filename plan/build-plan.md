@@ -1,0 +1,306 @@
+# PQ Ledger on Cloudflare - Build Plan
+
+Entity = any unit that gets its own ledger (user, account, tenant, device, order book, etc.).
+
+## Status
+
+Status: `todo` | `in-progress` | `done` | `blocked`
+
+| Session | Step | Branch | Depends on | Status | Notes |
+|---|---|---|---|---|---|
+| S01 | 1, 2 | feat/s01-setup-keygen | - | todo | |
+| S02 | 3 | feat/s02-crypto-ts | 1 | todo | |
+| S03 | 5 (spike) | spike/s03-artifacts-push | 1 | todo | prove git push to Artifacts from DO before building 6 |
+| S04 | 4 | feat/s04-crypto-go | 3 | todo | |
+| S05 | 6a | feat/s05-ledger-do-append | 3 | todo | tables, append, appendBatch, receipts, proofs |
+| S06 | 5, 6b, 7 | feat/s06-seal-push-provision | 5 spike, 6a | todo | git module, alarm seal, repo provisioning |
+| S07 | 8, 9 | feat/s07-witness | 6b | todo | |
+| S08 | 10, 11 | feat/s08-api-tokens | 6b | todo | |
+| S09 | 12 | feat/s09-sdks | 11 | todo | |
+| S10 | 13 | feat/s10-verify-cli | 4, 7 | todo | |
+| S11 | 14 | feat/s11-observability | 11 | todo | |
+| S12 | 15 | feat/s12-tests | all | todo | |
+| S13 | 16 | feat/s13-tamper-demo | 13 | todo | |
+
+Milestones (dev -> main, tag):
+- `v0.1.0` after S06: append + seal + push working end to end
+- `v0.2.0` after S10: witness, API, SDKs, verifier
+- `v1.0.0` after S13
+
+## Build Order
+
+1. Cloudflare project setup
+2. Key generation tool
+3. Core crypto library (TypeScript)
+4. Core crypto library (Go, parity with #3)
+5. Git push module
+6. Ledger Durable Object
+7. Repo provisioning module
+8. Witness email module
+9. External witness client
+10. Token service
+11. Ledger Worker (public API)
+12. Client SDKs
+13. ledger-verify CLI (Go)
+14. Observability and alerts
+15. Test suite
+16. Tamper demo
+
+---
+
+## 1. Cloudflare Project Setup
+
+- Workers Paid plan
+- Worker: `ledger-worker`
+- Durable Object class: `LedgerDO` (SQLite-backed, `new_sqlite_classes` migration)
+- Artifacts namespace: `ledger` (choose US or EU jurisdiction)
+- Email Service: verified sending domain (`ledger@<your-domain>`)
+- Secrets Store entries:
+  - `MLDSA_PRIVATE_KEY` (JWK, AKP)
+  - `ED25519_PRIVATE_KEY` (JWK)
+  - `API_HMAC_SECRET` (app backend auth)
+  - `ADMIN_TOKEN`
+- Compatibility flags: `webcrypto_modern_algorithms`, `nodejs_compat`
+- Custom domain: `ledger.<your-domain>`
+- Env vars: `ORIGIN_PREFIX` (`<your-domain>/ledger/v1/`), `KEY_NAME` (`<your-domain>.ledger.k1`), `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR`, `WITNESS_TZ`, `PAYLOAD_MODE` (`full` | `hash_only`), `EVENT_TYPES` (allowed list, optional)
+
+## 2. Key Generation Tool
+
+- CLI script (Node or Worker-local) using Web Crypto
+- Generate ML-DSA-65 keypair
+- Generate Ed25519 keypair
+- Export private keys as JWK -> Secrets Store
+- Export public keys -> `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub`
+- Compute key ID per C2SP signed-note (`SHA-256(name || 0x0A || sigtype || pubkey)[:4]`)
+- Output `keys.json` manifest: name, key IDs, algorithms, created_at, valid_from
+- Rotation mode: generate new key, keep old public key, emit rotation manifest
+
+## 3. Core Crypto Library (TypeScript)
+
+- `canonicalJson(obj)`: sorted keys, no whitespace, UTF-8, RFC 8785 style
+- `leafHash(bytes)`: `SHA-256(0x00 || bytes)`
+- `nodeHash(l, r)`: `SHA-256(0x01 || l || r)`
+- `merkleRoot(leaves)`: RFC 6962 / RFC 9162 tree hash
+- Incremental tree: store compact range (right-edge frontier) so root updates are O(log n)
+- `inclusionProof(index, size)`
+- `consistencyProof(oldSize, newSize)`
+- `verifyInclusion`, `verifyConsistency`
+- Checkpoint (C2SP tlog-checkpoint):
+  - `encodeCheckpoint(origin, size, rootB64, extLines[])`
+  - `parseCheckpoint(text)`
+- Signed note (C2SP signed-note):
+  - `signNote(body, [mldsaKey, ed25519Key])` -> body + signature lines
+  - `verifyNote(text, publicKeys)` -> which signatures valid
+- Receipt type: `{ entity_id, seq, leaf_hash, received_at, prev_size }`
+- Zero dependencies, Web Crypto only
+
+## 4. Core Crypto Library (Go)
+
+- Same functions as #3, byte-identical outputs
+- ML-DSA via `crypto/mldsa` (or vetted library until stdlib exposes it)
+- Ed25519 via stdlib
+- Shared test vectors JSON consumed by both #3 and #4
+
+## 5. Git Push Module
+
+- Runs inside `LedgerDO`
+- isomorphic-git with in-memory fs
+- Keep last commit SHA + tree in DO SQLite to avoid fetch (fallback: shallow fetch of `main`)
+- Build commit containing:
+  - `entries/YYYY/MM/DD/<fromSeq>-<toSeq>.jsonl`
+  - `checkpoints/<size>` (signed note)
+  - `checkpoints/latest`
+- Commit message: `seal <fromSeq>-<toSeq> size=<size> root=<rootB64>`
+- Author/committer: `ledger-bot`
+- Push over HTTPS with short-TTL write token (`repo.createToken("write", 300)`)
+- Fast-forward only, never force
+- Retry with backoff, idempotent on `toSeq` (skip if commit for range exists)
+- Return commit SHA
+
+## 6. Ledger Durable Object (`LedgerDO`)
+
+One instance per entity (`idFromName(entity_id)`).
+
+SQLite tables:
+- `entries(seq INTEGER PK, leaf_hash BLOB, payload TEXT NULL, received_at INTEGER, sealed INTEGER DEFAULT 0)`
+- `frontier(level INTEGER PK, hash BLOB)`
+- `checkpoints(size INTEGER PK, root BLOB, note TEXT, commit_sha TEXT, created_at INTEGER)`
+- `meta(key TEXT PK, value TEXT)`: `entity_id`, `repo_name`, `head_sha`, `last_sealed_size`, `witness_email`, `last_witness_size`, `last_witness_at`, `key_name`
+
+RPC methods:
+- `init(entity_id, witness_email)`: provision repo via #7, write meta
+- `append(event)`: validate, canonicalize, leaf hash, assign seq, insert, update frontier, schedule alarm if none, return receipt
+- `appendBatch(events[])`: same, single transaction
+- `getReceipt(seq)`
+- `getCheckpoint(size?)`: latest or specific
+- `getInclusionProof(seq, size)`
+- `getConsistencyProof(oldSize, newSize)`
+- `setWitnessEmail(email)`
+- `issueAuditToken(ttl)`: via #10
+- `status()`: size, last sealed size, head SHA, pending count, last witness
+
+Alarm handler (single alarm, multiplexed):
+- Seal job (if unsealed entries and `SEAL_INTERVAL_MS` elapsed or `MAX_BATCH` reached):
+  - compute root from frontier
+  - build checkpoint, sign with ML-DSA-65 + Ed25519
+  - write JSONL of unsealed range (payload or hash only per `PAYLOAD_MODE`)
+  - push via #5
+  - mark entries sealed, insert checkpoint row, update `head_sha`, `last_sealed_size`
+- Witness job (daily at `WITNESS_EMAIL_HOUR` in `WITNESS_TZ`):
+  - if `last_sealed_size > last_witness_size`, send latest checkpoint via #8
+  - optionally submit to external witness via #9, store cosignatures
+- Reschedule next alarm (min of next seal, next witness)
+
+Invariants:
+- seq strictly increasing, no gaps
+- never mutate or delete `entries`
+- checkpoint size monotonic
+
+## 7. Repo Provisioning Module
+
+- `env.ARTIFACTS.create("entity-<entity_id>", { description, setDefaultBranch: "main" })`
+- Initial commit:
+  - `README.md` (verify instructions)
+  - `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub`, `keys/keys.json`
+  - `checkpoints/0` (empty tree checkpoint, signed)
+- Store `repo_name`, initial `head_sha` in DO meta
+- Idempotent: if repo exists, read HEAD and reuse
+
+## 8. Witness Email Module
+
+- Email Service binding `EMAIL`
+- Template (plain text):
+  - entity ID
+  - entry count (size)
+  - root hash
+  - full signed checkpoint block
+  - verify instructions link
+- Subject: `Your ledger checkpoint: <size> entries`
+- Send log in DO `meta` (`last_witness_size`, `last_witness_at`)
+- Bounce/failure -> log + retry next day
+- On-demand re-send of latest checkpoint
+
+## 9. External Witness Client
+
+- C2SP tlog-witness protocol client
+- `add-checkpoint` request with consistency proof from last witnessed size
+- Store returned cosignatures alongside checkpoint (`checkpoints/<size>.cosig`)
+- Configurable witness list + public keys
+
+## 10. Token Service
+
+- `repo.createToken("read", ttl)` for auditors (default 24h)
+- `repo.createToken("write", 300)` internal only, used by #5
+- `repo.listTokens()`, `repo.revokeToken(id)`
+- Every token issued recorded as an entry of type `token_issued` in a separate admin ledger DO
+
+## 11. Ledger Worker (Public API)
+
+Auth:
+- App backend routes: HMAC-SHA256 over body + timestamp header (`X-Ledger-Sig`, `X-Ledger-Ts`), 5 min skew window
+- Admin routes: `ADMIN_TOKEN` bearer
+- Public routes: none
+
+Routes:
+- `POST /v1/entities/:id/init` (backend)
+- `POST /v1/entities/:id/events` (backend) -> receipt
+- `POST /v1/entities/:id/events:batch` (backend) -> receipts
+- `GET  /v1/entities/:id/receipts/:seq` (backend)
+- `GET  /v1/entities/:id/checkpoint` (backend, optional `?size=`)
+- `GET  /v1/entities/:id/proof/inclusion?seq=&size=` (backend)
+- `GET  /v1/entities/:id/proof/consistency?old=&new=` (backend)
+- `PUT  /v1/entities/:id/witness` (backend) set witness email
+- `POST /v1/entities/:id/witness:resend` (backend)
+- `POST /v1/entities/:id/audit-token` (admin) -> `{ remote, token, expiresAt }`
+- `GET  /v1/entities/:id/status` (admin)
+- `GET  /.well-known/ledger-keys.json` (public)
+
+Wiring:
+- `env.LEDGER` -> `LedgerDO` namespace, `idFromName(entity_id)`
+- `env.ARTIFACTS` -> Artifacts namespace binding
+- `env.EMAIL` -> Email Service binding
+- `env.SECRETS` -> Secrets Store binding
+- Validation: zod schemas for event envelope, optional `EVENT_TYPES` allowlist
+- Rate limit per entity ID
+
+## 12. Client SDKs
+
+- Go and TypeScript clients
+- `Init(entityID, witnessEmail)`
+- `Append(entityID, event) -> Receipt`
+- `AppendBatch(entityID, events) -> []Receipt`
+- `GetCheckpoint(entityID)`
+- `GetInclusionProof(entityID, seq, size)`
+- HMAC signing, retries with idempotency key (`event_id`)
+- Store receipt (seq, leaf_hash) next to the source record in the app database
+- Event envelope: `event_id`, `type`, `entity_id`, `ts`, `actor`, `ip`, `device`, `data`
+- Event `type`: free-form string defined by the app (e.g. `login`, `record_created`, `record_updated`, `record_deleted`, `permission_change`, `payment`, `config_change`)
+- `hash_only` mode: SDK sends payload hash, payload stays in the app's own store
+
+## 13. ledger-verify CLI (Go)
+
+Commands:
+- `ledger-verify clone <remote> --token <t>`
+- `ledger-verify check <repo-dir>`:
+  - load `keys/`
+  - replay all `entries/*.jsonl` in seq order
+  - check no gaps, no duplicates
+  - recompute leaf hashes and Merkle roots at every checkpoint size
+  - verify ML-DSA-65 and Ed25519 signatures on every checkpoint
+  - verify consistency between consecutive checkpoints
+  - verify external witness cosignatures if present
+- `ledger-verify compare <repo-dir> --checkpoint <file|email.txt>`:
+  - parse held checkpoint, verify signature
+  - confirm repo history contains same size + root
+  - on mismatch: report first diverging seq
+- `ledger-verify payloads <repo-dir> --export <file>` (hash_only mode): hash exported payloads, match leaf hashes
+- `ledger-verify inclusion --seq <n> --proof <file> --checkpoint <file>`
+- Output: human report + `--json`
+- Exit codes: 0 intact, 1 tampered, 2 error
+
+## 14. Observability and Alerts
+
+- Workers Logs structured events: `append`, `seal`, `push_ok`, `push_fail`, `witness_sent`, `witness_fail`, `token_issued`
+- Metrics: pending unsealed count, seal latency, push failures, repo size
+- Alerts: push failing > N times, unsealed backlog > threshold, witness email failures, signature failure
+- Self-check alarm: periodically run verify logic on last checkpoint vs repo HEAD
+
+## 15. Test Suite
+
+- Shared test vectors: canonical JSON, leaf, node, roots, proofs, checkpoints, signed notes (TS + Go)
+- DO unit tests (`@cloudflare/vitest-pool-workers`): append ordering, concurrent appends, alarm seal, idempotent push, witness scheduling
+- Git push integration test against a real Artifacts repo
+- CLI tests: intact repo, edited entry, deleted entry, reordered entries, forged checkpoint, rolled-back history, force-pushed history
+- Load test: appends/sec per DO, seal time vs batch size
+
+## 16. Tamper Demo
+
+- Script: create entity, append 100 events, seal, email checkpoint
+- Clone repo, edit one entry, recompute fake root, re-sign with attacker key, force-push
+- Run `ledger-verify compare` with emailed checkpoint -> shows tampered seq
+- Record terminal + email side by side
+
+---
+
+## Flows
+
+### Write
+App backend -> SDK `Append` -> `POST /v1/entities/:id/events` -> Worker HMAC check -> `env.LEDGER.idFromName(id)` -> `LedgerDO.append` -> SQLite insert + frontier update -> schedule alarm -> receipt -> SDK -> store receipt with source record
+
+### Seal
+`LedgerDO` alarm -> unsealed range -> root from frontier -> checkpoint -> sign ML-DSA-65 + Ed25519 -> JSONL + checkpoint files -> write token -> git push to Artifacts -> mark sealed -> save checkpoint row + head SHA -> reschedule alarm
+
+### Witness
+`LedgerDO` daily alarm -> latest checkpoint > last witnessed -> Email Service -> witness inbox -> (optional) external witness `add-checkpoint` with consistency proof -> store cosignatures -> update meta
+
+### Audit
+Admin -> `POST /v1/entities/:id/audit-token` -> read token + remote -> auditor `ledger-verify clone` -> `check` -> `compare` with witness-held checkpoint -> intact or first bad seq
+
+### Inclusion check (single record)
+App/end user -> `GET /proof/inclusion?seq&size` -> proof + checkpoint -> `ledger-verify inclusion` -> confirmed in signed tree
+
+### Key rotation
+Key tool -> new keypair -> Secrets Store -> push new pubkey to every repo `keys/` -> next checkpoint signed by old + new keys -> later checkpoints new key only -> `/.well-known/ledger-keys.json` updated
+
+### Entity onboarding
+App signup -> SDK `Init` -> `POST /init` -> `LedgerDO.init` -> provisioning creates repo + keys + checkpoint 0 -> witness email saved -> first checkpoint email

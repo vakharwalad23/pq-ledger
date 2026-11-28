@@ -1,0 +1,53 @@
+# Observability
+
+## Log schema
+
+See `.claude/rules/logging.md` for required fields.
+
+## Event catalog
+
+| Event | Component | Level | Key fields | Status |
+|---|---|---|---|---|
+| request_in | worker | info | request_id, method, path, entity_id | (planned) |
+| request_out | worker | info | request_id, status, duration_ms | (planned) |
+| auth_fail | worker | warn | request_id, reason | (planned) |
+| append | do | info | request_id, entity_id, seq | (planned) |
+| append_dup | do | info | entity_id, event_id, seq | (planned) |
+| seal_start | do | info | entity_id, from_seq, to_seq | (planned) |
+| seal_ok | do | info | entity_id, size, root, duration_ms | (planned) |
+| sign_fail | do | error | entity_id, size, error_code | (planned) |
+| push_ok | git | info | entity_id, commit_sha, to_seq, duration_ms | (planned) |
+| push_fail | git | error | entity_id, to_seq, attempt, error | (planned) |
+| witness_sent | email | info | entity_id, size, email_hash | (planned) |
+| witness_fail | email | warn | entity_id, size, error | (planned) |
+| cosign_ok | witness | info | entity_id, size, witness | (planned) |
+| cosign_fail | witness | warn | entity_id, size, witness, error | (planned) |
+| token_issued | tokens | info | entity_id, scope, token_id, ttl, actor | (planned) |
+| token_revoked | tokens | info | entity_id, token_id, actor | (planned) |
+| key_rotated | keygen | info | old_key_id, new_key_id | (planned) |
+| verify_result | verify | info | repo, size, result, first_bad_seq | (planned) |
+
+## Metrics
+
+| Metric | Source | Alert | Status |
+|---|---|---|---|
+| unsealed_backlog | DO status | > threshold for 5 min | (planned) |
+| seal_latency_ms | seal_ok | p99 > threshold | (planned) |
+| push_fail_count | push_fail | > N per hour | (planned) |
+| witness_fail_count | witness_fail | any per day | (planned) |
+| sign_fail_count | sign_fail | any | (planned) |
+
+## Tracing an issue
+
+1. Start from what you have: `request_id`, `entity_id`, `event_id`, or `seq`.
+2. `request_id` -> `request_in`/`append` -> `entity_id`, `seq`.
+3. `entity_id` + `seq` -> `seal_ok` covering seq -> `size`, `root`.
+4. `size` -> `push_ok` -> `commit_sha` -> `git show <sha>` in entity repo.
+5. `size` -> `witness_sent` -> witness inbox copy.
+6. Confirm with `ledger-verify inclusion` and `ledger-verify compare`.
+
+## Retention and audit
+
+- Workers Logs retention: TBD; export via Logpush to long-term storage: (planned)
+- Ledger repos are the permanent audit record; logs are operational.
+- Security events (`token_*`, `key_rotated`, `push_fail`, `sign_fail`) kept for full retention period.
