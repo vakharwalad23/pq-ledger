@@ -1,0 +1,91 @@
+{
+  "description": "C2SP tlog-checkpoint note bodies. root is standard padded base64 of the 32-byte root hash; valid text must round-trip exactly; invalid text must be rejected.",
+  "valid": [
+    {
+      "name": "empty tree",
+      "origin": "example.com/ledger/v1/entity-1",
+      "size": 0,
+      "root": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+      "extensions": [],
+      "text": "example.com/ledger/v1/entity-1\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n"
+    },
+    {
+      "name": "rfc 6962 size 8 root with extension lines",
+      "origin": "example.com/ledger/v1/entity-1",
+      "size": 8,
+      "root": "XcnaeacGWamtVZy3Ad7ZoqudgjqtL0lgz+Nw7/RgQyg=",
+      "extensions": ["ext one", "ext two + spaces"],
+      "text": "example.com/ledger/v1/entity-1\n8\nXcnaeacGWamtVZy3Ad7ZoqudgjqtL0lgz+Nw7/RgQyg=\next one\next two + spaces\n"
+    },
+    {
+      "name": "c2sp tlog-checkpoint spec example",
+      "origin": "example.com/behind-the-sofa",
+      "size": 20852163,
+      "root": "CsUYapGGPo4dkMgIAUqom/Xajj7h2fB2MPA3j2jxq2I=",
+      "extensions": [],
+      "text": "example.com/behind-the-sofa\n20852163\nCsUYapGGPo4dkMgIAUqom/Xajj7h2fB2MPA3j2jxq2I=\n"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no trailing newline",
+      "text": "example.com/ledger/v1/entity-1\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    },
+    {
+      "name": "missing root line",
+      "text": "example.com/ledger/v1/entity-1\n0\n"
+    },
+    {
+      "name": "empty origin",
+      "text": "\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n"
+    },
+    {
+      "name": "size with leading zero",
+      "text": "example.com/ledger/v1/entity-1\n08\nXcnaeacGWamtVZy3Ad7ZoqudgjqtL0lgz+Nw7/RgQyg=\n"
+    },
+    {
+      "name": "negative size",
+      "text": "example.com/ledger/v1/entity-1\n-1\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n"
+    },
+    {
+      "name": "size with plus sign",
+      "text": "example.com/ledger/v1/entity-1\n+1\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n"
+    },
+    {
+      "name": "decimal size",
+      "text": "example.com/ledger/v1/entity-1\n1.0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n"
+    },
+    {
+      "name": "hex size",
+      "text": "example.com/ledger/v1/entity-1\n0x1\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n"
+    },
+    {
+      "name": "root of 31 bytes",
+      "text": "example.com/ledger/v1/entity-1\n8\nXcnaeacGWamtVZy3Ad7ZoqudgjqtL0lgz+Nw7/RgQw==\n"
+    },
+    {
+      "name": "root without padding",
+      "text": "example.com/ledger/v1/entity-1\n8\nXcnaeacGWamtVZy3Ad7ZoqudgjqtL0lgz+Nw7/RgQyg\n"
+    },
+    {
+      "name": "root in base64url alphabet",
+      "text": "example.com/ledger/v1/entity-1\n20852163\nCsUYapGGPo4dkMgIAUqom_Xajj7h2fB2MPA3j2jxq2I=\n"
+    },
+    {
+      "name": "root with non-zero trailing bits",
+      "text": "example.com/ledger/v1/entity-1\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFV=\n"
+    },
+    {
+      "name": "empty extension line",
+      "text": "example.com/ledger/v1/entity-1\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n\n"
+    },
+    {
+      "name": "tab in extension line",
+      "text": "example.com/ledger/v1/entity-1\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\next\tone\n"
+    },
+    {
+      "name": "carriage return line ending",
+      "text": "example.com/ledger/v1/entity-1\r\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n"
+    }
+  ]
+}

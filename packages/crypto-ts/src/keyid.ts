@@ -1,4 +1,6 @@
-const KEY_ID_LENGTH = 4;
+import { concat, toBase64, toHex } from "./bytes.ts";
+
+export const KEY_ID_LENGTH = 4;
 const NAME_SEPARATOR = 0x0a;
 const SIG_TYPE_UNASSIGNED = 0xff;
 const MLDSA65_IDENTIFIER = "ML-DSA-65";
@@ -12,6 +14,23 @@ export const SIG_TYPE_MLDSA65: Uint8Array = Uint8Array.of(
   SIG_TYPE_UNASSIGNED,
   ...encoder.encode(MLDSA65_IDENTIFIER),
 );
+
+export const SIGNATURE_ALGORITHMS = [
+  {
+    alg: "ML-DSA-65",
+    sigType: SIG_TYPE_MLDSA65,
+    jwk: { kty: "AKP", alg: "ML-DSA-65" },
+    publicField: "pub",
+  },
+  {
+    alg: "Ed25519",
+    sigType: SIG_TYPE_ED25519,
+    jwk: { kty: "OKP", crv: "Ed25519" },
+    publicField: "x",
+  },
+] as const;
+
+export type SignatureAlgorithm = (typeof SIGNATURE_ALGORITHMS)[number]["alg"];
 
 export function isValidKeyName(name: string): boolean {
   return /^[^\s+]+$/u.test(name);
@@ -39,22 +58,4 @@ export async function verifierKey(
 ): Promise<string> {
   const id = await keyId(name, sigType, publicKey);
   return `${name}+${toHex(id)}+${toBase64(concat(sigType, publicKey))}`;
-}
-
-export function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function toBase64(bytes: Uint8Array): string {
-  return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
-}
-
-function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
 }

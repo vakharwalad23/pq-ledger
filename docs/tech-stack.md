@@ -87,11 +87,11 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | compat flag |
 | Version | - |
-| Used in | apps/ledger-worker |
-| Why | Node APIs (Buffer etc.) needed by isomorphic-git (planned) |
+| Used in | apps/ledger-worker (and packages/crypto-ts when bundled into it) |
+| Why | sync `node:crypto` `createHash` for crypto-ts Merkle hashing inside `transactionSync`; Node APIs (Buffer etc.) for isomorphic-git (planned) |
 | How used | enabled in wrangler.jsonc |
-| Alternatives considered | none |
-| What breaks if changed | git push module |
+| Alternatives considered | Web Crypto `digest` (async, cannot run in `transactionSync`) |
+| What breaks if changed | crypto-ts hashing in the Worker; git push module |
 | Status | GA |
 | Added | 2026-11-28 |
 
@@ -103,8 +103,8 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Kind | runtime |
 | Version | >= 24 (`engines`), dev on 24.17.0 |
 | Used in | tools/keygen, packages/crypto-ts tests |
-| Why | runs `.ts` directly (type stripping), Web Crypto ML-DSA-65 + Ed25519, `node --test` |
-| How used | `node src/main.ts`, `node --test` |
+| Why | runs `.ts` directly (type stripping), Web Crypto ML-DSA-65 + Ed25519, `node:crypto` sync SHA-256, `node --test` |
+| How used | `node src/main.ts`, `node --test`; crypto-ts imports `node:crypto` `createHash` |
 | Alternatives considered | tsx/ts-node (extra dep), Worker-local keygen |
 | What breaks if changed | Node < 24.7 has no ML-DSA in Web Crypto; ML-DSA is still experimental (warning suppressed) |
 | Status | GA (ML-DSA experimental) |
@@ -210,3 +210,4 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-28 | eslint, typescript-eslint | added | - -> 10.16.0, 8.74.0 | lint |
 | 2026-11-28 | prettier | added | - -> 3.10.1 | format |
 | 2026-11-28 | @types/node | added | - -> 24.19.4 | Node types |
+| 2026-11-28 | nodejs_compat | new use | on | crypto-ts sync SHA-256 via `node:crypto` |
