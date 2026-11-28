@@ -1,3 +1,5 @@
+import { concat, toBase64, toHex } from "./bytes.ts";
+
 const KEY_ID_LENGTH = 4;
 const NAME_SEPARATOR = 0x0a;
 const SIG_TYPE_UNASSIGNED = 0xff;
@@ -39,22 +41,4 @@ export async function verifierKey(
 ): Promise<string> {
   const id = await keyId(name, sigType, publicKey);
   return `${name}+${toHex(id)}+${toBase64(concat(sigType, publicKey))}`;
-}
-
-export function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function toBase64(bytes: Uint8Array): string {
-  return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
-}
-
-function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
 }

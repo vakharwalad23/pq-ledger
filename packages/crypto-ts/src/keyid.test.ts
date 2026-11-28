@@ -4,9 +4,9 @@ import {
   SIG_TYPE_ED25519,
   isValidKeyName,
   keyId,
-  toHex,
   verifierKey,
 } from "./keyid.ts";
+import { toHex } from "./bytes.ts";
 
 // vector from the C2SP signed-note spec text
 const SPEC_VKEY =
