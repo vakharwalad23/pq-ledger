@@ -1,0 +1,12 @@
+{
+  "name": "@pq-ledger/crypto-ts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/keyid.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test --disable-warning=ExperimentalWarning \"src/**/*.test.ts\""
+  }
+}
