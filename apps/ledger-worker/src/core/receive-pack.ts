@@ -38,7 +38,7 @@ export function receivePackRequest(
 }
 
 // non-thin pack of whole objects; unchanged subtrees are referenced by oid and already on the server
-export function encodePack(objects: readonly GitObject[]): Uint8Array {
+function encodePack(objects: readonly GitObject[]): Uint8Array {
   const header = Buffer.alloc(12);
   header.write("PACK", 0, "ascii");
   header.writeUInt32BE(PACK_VERSION, 4);
