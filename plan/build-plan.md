@@ -9,7 +9,7 @@ Status: `todo` | `in-progress` | `done` | `blocked`
 | Session | Step | Branch | Depends on | Status | Notes |
 |---|---|---|---|---|---|
 | S01 | 1, 2 | feat/s01-setup-keygen | - | done | Deployed at ledger.dhruvvakharwala.dev; prod keys k1 (2c01c7ad, 74b3a971) and .env secrets exist only locally, back up.<br>ML-DSA-65 sig type `0xff + "ML-DSA-65"`; vkey base64 may contain `+` (split on first two); signed-note em dash must be written `\u2014`.<br>No go.mod until S04 (go checks skipped); Artifacts namespace is implicit; email DNS records were added by hand. |
-| S02 | 3 | feat/s02-crypto-ts | 1 | in-progress | |
+| S02 | 3 | feat/s02-crypto-ts | 1 | done | Hashing is sync `node:crypto` createHash (for transactionSync), signing is Web Crypto JWK; only Node-tested, confirm both in workerd in S05.<br>S04 Go: JCS sorts keys by UTF-16 units, base64 strict, Go json turns lone surrogates into U+FFFD (read invalid vectors raw); hybrid ML-DSA vector is self-signed, Go verify is the cross-check.<br>Receipt: seq 0-based, hashes std base64, received_at unix ms, prev_size = latest checkpoint size at accept; frontier = nodes largest-first (6a may reshape `frontier` table). |
 | S03 | 5 (spike) | spike/s03-artifacts-push | 1 | todo | prove git push to Artifacts from DO before building 6 |
 | S04 | 4 | feat/s04-crypto-go | 3 | todo | |
 | S05 | 6a | feat/s05-ledger-do-append | 3 | todo | tables, append, appendBatch, receipts, proofs |
