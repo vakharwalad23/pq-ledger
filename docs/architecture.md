@@ -9,7 +9,7 @@
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | (planned) |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned) |
-| crypto-ts | library | signed-note key ID + verifier key (built); canonical JSON, RFC 6962 Merkle, signed notes (planned) | partial |
+| crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `Receipt` type | built |
 | crypto-go | library | Go parity of crypto-ts | (planned) |
 | SDKs (TS, Go) | library | app backend client | (planned) |
 | ledger-verify | Go CLI | clone, check, compare, inclusion | (planned) |
@@ -75,4 +75,11 @@ App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
 | ML-DSA-65 signed-note type `0xff \|\| "ML-DSA-65"` | C2SP assigns no byte; spec rule for unassigned types; same-name collision implies same scheme |
 | keygen runs on Node 24, zero deps | Web Crypto ML-DSA-65 + type stripping, no build step |
 | keygen refuses an existing out dir | private keys can never be overwritten |
+| Merkle hashing via `node:crypto` `createHash` (sync), not Web Crypto | LedgerDO hashes inside `transactionSync`, which cannot await; signing stays on Web Crypto |
+| Frontier = compact range, one node per set bit of size | O(log n) append + root; node count checked against size on every use |
+| Proofs rebuilt from leaf hashes, O(n) per proof | simplest; store subtree hashes in LedgerDO if proofs get hot |
+| `verifyNote` rejects the note on any bad known-key signature, skips unknown keys | x/mod/sumdb/note semantics; a valid Ed25519 line cannot mask a forged ML-DSA one |
+| Strict base64 everywhere (decode + re-encode must match) | one encoding per value; no malleable checkpoints or notes |
+| Sizes and seq are JS numbers, safe-integer checked | 2^53 cap per entity; bigint only if ever needed |
+| JCS key order = UTF-16 code units | RFC 8785; Go port must not sort by UTF-8 bytes |
 | Artifacts jurisdiction not set | no jurisdiction option in Artifacts docs (2026-11-28) |

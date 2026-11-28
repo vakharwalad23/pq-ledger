@@ -82,8 +82,12 @@ Every path currently returns `404 {"error":"not_found"}` until routes are built.
 ## Payloads
 
 - Envelope: `event_id`, `type`, `entity_id`, `ts`, `actor`, `ip`, `device`, `data`
-- Receipt: `entity_id`, `seq`, `leaf_hash`, `received_at`, `prev_size`
-- Checkpoint: C2SP tlog-checkpoint body + signed-note signature lines
+- Receipt (`Receipt` in `packages/crypto-ts/src/contract.ts`): `entity_id` string, `seq` 0-based leaf index, `leaf_hash` std base64, `received_at` unix ms, `prev_size` latest signed checkpoint size when accepted
+- Hashes in JSON: standard padded base64 (same as checkpoint root); shared vectors use hex
+- Merkle (RFC 9162): leaf `SHA-256(0x00 || bytes)`, node `SHA-256(0x01 || l || r)`, empty root `SHA-256("")`
+- Checkpoint body (C2SP tlog-checkpoint): `<origin>\n<size>\n<base64 root>\n` + optional `<extension>\n` lines; size decimal, no leading zeros, <= 2^53-1; root 32 bytes; every line non-empty, no control characters
+- Signed note (C2SP signed-note): `<text>` (ends in `\n`) + `\n` + one line per signature: U+2014 em dash, space, `<name> <base64(key id[4] || signature)>\n`; signed message = text bytes; ML-DSA-65 empty context; max 100 signatures
+- Shared TS/Go vectors: `testdata/vectors/{canonical-json,merkle,checkpoint,signed-note}.json`
 - Verifier key (`keys/ledger-*.pub`, one line): `<name>+<hex key id>+<base64(sig type || public key)>`; base64 may contain `+`, split on the first two only
 - Sig type: Ed25519 `0x01`; ML-DSA-65 `0xff || "ML-DSA-65"` (no C2SP byte assigned)
 - Key ID: `SHA-256(name || 0x0A || sig type || public key)[:4]`

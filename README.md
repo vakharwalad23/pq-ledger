@@ -14,7 +14,7 @@ Per-entity audit ledger on Cloudflare. Every entity gets its own git repo (Cloud
 
 - Cloudflare account, Workers Paid
 - Wrangler CLI
-- Node 22+, pnpm
+- Node 24+, pnpm
 - Go 1.26+
 
 ## Setup (local)
