@@ -9,7 +9,7 @@ import {
 
 export const MANIFEST_VERSION = 1;
 
-export type KeygenErrorCode =
+type KeygenErrorCode =
   "invalid_args" | "invalid_manifest" | "out_exists" | "keygen_failed";
 
 export class KeygenError extends Error {
@@ -36,7 +36,7 @@ const ALGORITHMS = [
   },
 ] as const;
 
-export type Algorithm = (typeof ALGORITHMS)[number]["alg"];
+type Algorithm = (typeof ALGORITHMS)[number]["alg"];
 
 export interface KeyEntry {
   readonly name: string;
@@ -52,7 +52,7 @@ export interface KeysManifest {
   readonly keys: readonly KeyEntry[];
 }
 
-export interface KeyChange {
+interface KeyChange {
   readonly alg: Algorithm;
   readonly from_key_id: string | null;
   readonly to_key_id: string;
