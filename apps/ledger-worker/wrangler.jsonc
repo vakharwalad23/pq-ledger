@@ -1,0 +1,46 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "ledger-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-28",
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
+  "durable_objects": {
+    "bindings": [{ "name": "LEDGER", "class_name": "LedgerDO" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LedgerDO"] }],
+  "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ledger" }],
+  "send_email": [{ "name": "EMAIL" }],
+  // store_id is set during provisioning; see README "Provision Cloudflare resources"
+  "secrets_store_secrets": [
+    {
+      "binding": "MLDSA_PRIVATE_KEY",
+      "store_id": "STORE_ID",
+      "secret_name": "MLDSA_PRIVATE_KEY",
+    },
+    {
+      "binding": "ED25519_PRIVATE_KEY",
+      "store_id": "STORE_ID",
+      "secret_name": "ED25519_PRIVATE_KEY",
+    },
+    {
+      "binding": "API_HMAC_SECRET",
+      "store_id": "STORE_ID",
+      "secret_name": "API_HMAC_SECRET",
+    },
+    {
+      "binding": "ADMIN_TOKEN",
+      "store_id": "STORE_ID",
+      "secret_name": "ADMIN_TOKEN",
+    },
+  ],
+  "vars": {
+    "ORIGIN_PREFIX": "example.com/ledger/v1/",
+    "KEY_NAME": "example.com.ledger.k1",
+    "SEAL_INTERVAL_MS": "5000",
+    "MAX_BATCH": "500",
+    "WITNESS_EMAIL_HOUR": "9",
+    "WITNESS_TZ": "Asia/Kolkata",
+    "PAYLOAD_MODE": "full",
+    "EVENT_TYPES": "",
+  },
+}
