@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+  - tools/*
+
+# root lint covers every package, so `pnpm -r lint` must include the root
+includeWorkspaceRoot: true
+
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
