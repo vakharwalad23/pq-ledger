@@ -11,8 +11,8 @@ type CryptoErrorCode =
 export class CryptoError extends Error {
   readonly code: CryptoErrorCode;
 
-  constructor(code: CryptoErrorCode, message: string) {
-    super(message);
+  constructor(code: CryptoErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.code = code;
   }
 }

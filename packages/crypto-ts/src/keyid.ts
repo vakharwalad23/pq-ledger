@@ -1,6 +1,6 @@
 import { concat, toBase64, toHex } from "./bytes.ts";
 
-const KEY_ID_LENGTH = 4;
+export const KEY_ID_LENGTH = 4;
 const NAME_SEPARATOR = 0x0a;
 const SIG_TYPE_UNASSIGNED = 0xff;
 const MLDSA65_IDENTIFIER = "ML-DSA-65";

@@ -27,3 +27,12 @@ export {
   verifyConsistency,
   verifyInclusion,
 } from "./merkle.ts";
+export {
+  type NoteSigner,
+  type NoteVerifier,
+  type VerifiedNote,
+  signNote,
+  signerFromJwk,
+  verifierFromVkey,
+  verifyNote,
+} from "./note.ts";

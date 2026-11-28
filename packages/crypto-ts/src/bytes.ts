@@ -35,6 +35,18 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+export function toBase64Url(bytes: Uint8Array): string {
+  return toBase64(bytes)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
+  const std = text.replaceAll("-", "+").replaceAll("_", "/");
+  return fromBase64(std.padEnd(Math.ceil(std.length / 4) * 4, "="));
+}
+
 export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
