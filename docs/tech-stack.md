@@ -40,7 +40,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | How used | binding `ARTIFACTS`: create/get/createToken; writes via git push (planned) |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta (wrangler 4.169.0); Workers Paid only; no jurisdiction option in docs (2026-11-28) |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option |
 | Added | 2026-11-28 |
 
 ### Email Service
@@ -53,7 +53,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | How used | binding `EMAIL`, `env.EMAIL.send({ to, from, subject, text })` (planned) |
 | Alternatives considered | third-party SMTP API |
 | What breaks if changed | witness delivery |
-| Status | beta (Email Sending); sender domain must be verified |
+| Status | open beta; `wrangler email sending enable <domain>`, DNS records added manually from `dns get` |
 | Added | 2026-11-28 |
 
 ### Secrets Store
@@ -66,7 +66,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | How used | one binding per secret, `await env.X.get()` at call time; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
 | Alternatives considered | wrangler secrets |
 | What breaks if changed | signing, auth |
-| Status | open beta; 64 KB per secret, 100 secrets and 1 store per account |
+| Status | open beta; 64 KB per secret, 100 secrets and 1 store per account (`default_secrets_store`) |
 | Added | 2026-11-28 |
 
 ### Compat flag: webcrypto_modern_algorithms

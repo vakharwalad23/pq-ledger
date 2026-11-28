@@ -29,14 +29,21 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 
 | Binding | Type | Target | Status |
 |---|---|---|---|
-| LEDGER | Durable Object | `LedgerDO`, SQLite, migration `v1` | configured |
-| ARTIFACTS | Artifacts | namespace `ledger` | configured |
-| EMAIL | send_email | unrestricted | configured |
-| MLDSA_PRIVATE_KEY | Secrets Store | secret `MLDSA_PRIVATE_KEY` | configured, `store_id` placeholder |
-| ED25519_PRIVATE_KEY | Secrets Store | secret `ED25519_PRIVATE_KEY` | configured, `store_id` placeholder |
-| API_HMAC_SECRET | Secrets Store | secret `API_HMAC_SECRET` | configured, `store_id` placeholder |
-| ADMIN_TOKEN | Secrets Store | secret `ADMIN_TOKEN` | configured, `store_id` placeholder |
-| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR`, `WITNESS_TZ`, `PAYLOAD_MODE`, `EVENT_TYPES` | configured, `example.com` placeholders |
+| LEDGER | Durable Object | `LedgerDO`, SQLite, migration `v1` | deployed |
+| ARTIFACTS | Artifacts | namespace `ledger` | deployed, namespace exists (0 repos) |
+| EMAIL | send_email | sender `ledger@dhruvvakharwala.dev` only | deployed |
+| MLDSA_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `MLDSA_PRIVATE_KEY` | deployed |
+| ED25519_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `ED25519_PRIVATE_KEY` | deployed |
+| API_HMAC_SECRET | Secrets Store | `default_secrets_store` / `API_HMAC_SECRET` | deployed |
+| ADMIN_TOKEN | Secrets Store | `default_secrets_store` / `ADMIN_TOKEN` | deployed |
+| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR`, `WITNESS_TZ`, `PAYLOAD_MODE`, `EVENT_TYPES` | deployed, domain `dhruvvakharwala.dev` |
+
+## Endpoints
+
+| What | Value |
+|---|---|
+| API base | `https://ledger.dhruvvakharwala.dev` (custom domain; `workers_dev` off) |
+| Repo remote | `https://<account_id>.artifacts.cloudflare.net/git/ledger/<repo>.git` |
 
 ## HTTP API (v1)
 

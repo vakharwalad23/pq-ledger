@@ -54,11 +54,11 @@ pnpm exec wrangler secrets-store secret create <STORE_ID> --name ADMIN_TOKEN --s
 
 ## Provision Cloudflare resources
 
-1. Workers Paid plan; `pnpm exec wrangler login`.
-2. Secrets Store: `pnpm exec wrangler secrets-store store create ledger --remote`; put its ID in every `store_id` in `wrangler.jsonc`; load the 4 secrets above with `--remote`.
-3. Artifacts: namespace `ledger` in the dashboard; check with `pnpm exec wrangler artifacts namespaces get ledger`.
-4. Email Service: verify the sending domain in the dashboard (`ledger@<your-domain>`).
-5. `wrangler.jsonc`: set `ORIGIN_PREFIX`, `KEY_NAME` to your domain; add `"routes": [{ "pattern": "ledger.<your-domain>", "custom_domain": true }]`.
+1. Workers Paid plan (Artifacts binding fails deploy on Free: code 10403); `pnpm exec wrangler login`.
+2. Secrets Store (one per account): `pnpm exec wrangler secrets-store store list --remote`, or `store create ledger --remote` if none; put its ID in every `store_id`; load the 4 secrets above with `--remote`.
+3. Artifacts: namespace `ledger` is created with its first repo (no create command); check with `pnpm exec wrangler artifacts namespaces get ledger`.
+4. Email: `pnpm exec wrangler email sending enable <your-domain>`; add the records from `pnpm exec wrangler email sending dns get <your-domain>` to the zone (not added automatically).
+5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `routes` custom domain, `allowed_sender_addresses`.
 6. `pnpm deploy` from `apps/ledger-worker`.
 
 ## Verify a ledger

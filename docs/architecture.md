@@ -4,7 +4,7 @@
 
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
-| Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: config + bindings, all paths 404 |
+| Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: deployed at `ledger.dhruvvakharwala.dev`, all paths 404 |
 | LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | scaffold: empty class + migration |
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | (planned) |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
