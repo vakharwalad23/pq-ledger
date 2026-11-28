@@ -8,9 +8,6 @@
     "typecheck": "wrangler types --strict-vars=false > /dev/null && tsc",
     "test": "node --test --disable-warning=ExperimentalWarning \"src/**/*.test.ts\""
   },
-  "dependencies": {
-    "@pq-ledger/crypto-ts": "workspace:*"
-  },
   "devDependencies": {
     "wrangler": "4.169.0"
   }
