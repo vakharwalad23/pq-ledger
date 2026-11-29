@@ -32,8 +32,9 @@ Signed checkpoint (from the first line to the last signature line):
 ${note}
 To verify:
 1. Save the signed checkpoint above to a file, unchanged.
-2. Get a read token for the ledger repo from its operator and run: ledger-verify clone
-3. Run: ledger-verify compare <saved file>
+2. Get the repo remote and a read token from the ledger operator, then run:
+   ledger-verify clone <remote> --token <read-token>
+3. Run: ledger-verify compare <repo-dir> --checkpoint <saved file>
    It checks the signatures and that the ledger still holds exactly this history.
 
 Instructions: ${verifyUrl}
