@@ -16,6 +16,9 @@ func inclusionProofFields() []string {
 	return []string{"entity_id", "seq", "size", "leaf_hash", "proof"}
 }
 
+// Go only: the TS SDK has no resend
+func resendFields() []string { return []string{"size"} }
+
 // encoding/json leaves a missing or null field at its zero value; a zero seq stored as a receipt would be silently wrong
 func missingField(raw json.RawMessage, fields []string) string {
 	var obj map[string]json.RawMessage

@@ -13,6 +13,7 @@ type LedgerErrorCode =
   | "entity_mismatch"
   | "event_id_conflict"
   | "email_send_failed"
+  | "witness_rejected"
   | "not_found"
   | "corrupt_state";
 

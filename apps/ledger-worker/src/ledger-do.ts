@@ -7,9 +7,11 @@ import {
   toBase64,
 } from "@pq-ledger/crypto-ts";
 import { artifactsRepoHost } from "./adapters/artifacts-repo.ts";
+import { httpAddCheckpoint } from "./adapters/http-witness.ts";
 import { loadSigningKeys } from "./adapters/secrets-keys.ts";
 import { createSchema, sqlLedgerStore } from "./adapters/sql-store.ts";
 import {
+  parseExternalWitnesses,
   parsePayloadMode,
   parsePositiveInt,
   parseWitnessSchedule,
@@ -28,6 +30,11 @@ import { LEDGER_BOT_NAME } from "./core/repo-files.ts";
 import { type SealPolicy, sealAlarmAt } from "./core/seal-state.ts";
 import { emailHash, log } from "./logger.ts";
 import { updateAlerts } from "./service/alerts.ts";
+import {
+  type CosignDeps,
+  collectCosignatures,
+  pushPendingCosign,
+} from "./service/cosign.ts";
 import type { PushLog } from "./service/git-push.ts";
 import {
   type AppendOptions,
@@ -57,6 +64,7 @@ import {
 import {
   type WitnessDeps,
   type WitnessSent,
+  checkpointToEmail,
   claimWitnessRun,
   sendCheckpoint,
   updateWitnessEmail,
@@ -66,6 +74,7 @@ import {
 const COMPONENT = "do" as const;
 const GIT_COMPONENT = "git" as const;
 const EMAIL_COMPONENT = "email" as const;
+const WITNESS_COMPONENT = "witness" as const;
 // ponytail: fixed retry after a failed seal; exponential with a failure counter if outages run long
 const SEAL_RETRY_MS = 60_000;
 const SELF_CHECK_ERROR = "check_error";
@@ -73,7 +82,11 @@ const SELF_CHECK_ERROR = "check_error";
 export class LedgerDO extends DurableObject<Env> {
   readonly #store: LedgerStore;
   readonly #appendOptions: AppendOptions;
-  readonly #deps: ProvisionDeps & SealDeps & WitnessDeps & SelfCheckDeps;
+  readonly #deps: ProvisionDeps &
+    SealDeps &
+    WitnessDeps &
+    SelfCheckDeps &
+    CosignDeps;
   readonly #sealPolicy: SealPolicy;
   readonly #alertThresholds: AlertThresholds;
   readonly #alertEmail: string;
@@ -106,6 +119,8 @@ export class LedgerDO extends DurableObject<Env> {
         env.WITNESS_TZ,
       ),
       verifyUrl: env.VERIFY_URL,
+      witnesses: parseExternalWitnesses(env.EXTERNAL_WITNESSES),
+      addCheckpoint: httpAddCheckpoint,
       selfCheckIntervalMs: parsePositiveInt(
         "SELF_CHECK_INTERVAL_MS",
         env.SELF_CHECK_INTERVAL_MS,
@@ -276,9 +291,13 @@ export class LedgerDO extends DurableObject<Env> {
   // jobs catch their own errors: a thrown alarm is retried only a few times, then dropped
   override async alarm(): Promise<void> {
     const requestId = crypto.randomUUID();
+    // a cosign commit that may have landed is settled first, or the seal would see HEAD moved
+    await this.#pushPendingCosign(requestId);
     const seal = await this.#runSeal(requestId);
-    // after the seal, so the witness and the self-check see the newest checkpoint
-    const witness = await this.#runWitness(requestId);
+    // after the seal, so the witnesses and the self-check see the newest checkpoint
+    const witnessDue = claimWitnessRun(this.#deps);
+    const witness = witnessDue ? await this.#runWitness(requestId) : "idle";
+    if (witnessDue) await this.#runCosign(requestId);
     const selfCheckFaults = await this.#runSelfCheck(requestId);
     await this.#runAlerts(requestId, {
       seal,
@@ -286,8 +305,11 @@ export class LedgerDO extends DurableObject<Env> {
       selfCheckFaults,
       backlog: sealableCount(this.#store),
     });
-    const sealRetryAt = isSealFailure(seal) ? Date.now() + SEAL_RETRY_MS : null;
-    const at = this.#nextAlarmAt(sealRetryAt);
+    const retryAt = Date.now() + SEAL_RETRY_MS;
+    const at = this.#nextAlarmAt(
+      isSealFailure(seal) ? retryAt : null,
+      this.#store.meta("pending_cosign") === null ? null : retryAt,
+    );
     if (at !== null) await this.ctx.storage.setAlarm(at);
   }
 
@@ -338,7 +360,7 @@ export class LedgerDO extends DurableObject<Env> {
   }
 
   async #runWitness(requestId: string): Promise<WitnessOutcome> {
-    const checkpoint = claimWitnessRun(this.#deps);
+    const checkpoint = checkpointToEmail(this.#store);
     if (checkpoint === null) return "idle";
     try {
       const sent = await sendCheckpoint(this.#deps, checkpoint);
@@ -354,6 +376,71 @@ export class LedgerDO extends DurableObject<Env> {
         ...describeError(err),
       });
       return "failed";
+    }
+  }
+
+  // failures are logged and retried: a witness at the next daily run, a pending push at the next alarm
+  async #runCosign(requestId: string): Promise<void> {
+    const fields = {
+      component: WITNESS_COMPONENT,
+      request_id: requestId,
+      entity_id: this.#store.entityId(),
+    };
+    let run;
+    try {
+      run = await collectCosignatures(this.#deps);
+    } catch (err) {
+      log("error", "cosign_fail", { ...fields, ...describeError(err) });
+      return;
+    }
+    if (run === null) return;
+    for (const result of run.results) {
+      if ("error" in result) {
+        log("warn", "cosign_fail", {
+          ...fields,
+          witness: result.witness,
+          size: run.size,
+          ...describeError(result.error),
+        });
+      } else {
+        log("info", "cosign_ok", {
+          ...fields,
+          witness: result.witness,
+          size: run.size,
+          old_size: result.oldSize,
+        });
+      }
+    }
+    await this.#pushPendingCosign(requestId);
+  }
+
+  async #pushPendingCosign(requestId: string): Promise<void> {
+    const entityId = this.#store.entityId();
+    const started = Date.now();
+    const fields = {
+      component: WITNESS_COMPONENT,
+      request_id: requestId,
+      entity_id: entityId,
+    };
+    try {
+      const pushed = await pushPendingCosign(
+        this.#deps,
+        gitLog(requestId, entityId),
+      );
+      if (pushed === null) return;
+      log("info", "cosig_pushed", {
+        ...fields,
+        size: pushed.size,
+        witnesses: pushed.witnesses,
+        commit_sha: pushed.head.commit,
+        duration_ms: Date.now() - started,
+      });
+    } catch (err) {
+      log("error", "cosig_push_fail", {
+        ...fields,
+        retry_in_ms: SEAL_RETRY_MS,
+        ...describeError(err),
+      });
     }
   }
 
@@ -451,13 +538,17 @@ export class LedgerDO extends DurableObject<Env> {
     });
   }
 
-  // single alarm: the earliest of the next seal (or its retry), witness run and self-check
-  #nextAlarmAt(sealRetryAt: number | null): number | null {
+  // single alarm: the earliest of the next seal (or its retry), cosign push retry, witness run and self-check
+  #nextAlarmAt(
+    sealRetryAt: number | null,
+    cosignRetryAt: number | null,
+  ): number | null {
     const sealAt =
       sealRetryAt ??
       sealAlarmAt(sealableCount(this.#store), Date.now(), this.#sealPolicy);
     const times = [
       sealAt,
+      cosignRetryAt,
       witnessDueAt(this.#store),
       selfCheckDueAt(this.#store),
     ].filter((time) => time !== null);
@@ -466,7 +557,7 @@ export class LedgerDO extends DurableObject<Env> {
 
   // keeps an earlier alarm: a full batch may pull the seal forward, never push it back
   async #scheduleAlarm(): Promise<void> {
-    const at = this.#nextAlarmAt(null);
+    const at = this.#nextAlarmAt(null, null);
     if (at === null) return;
     const current = await this.ctx.storage.getAlarm();
     if (current === null || at < current) {

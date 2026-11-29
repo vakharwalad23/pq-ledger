@@ -28,8 +28,8 @@ Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one 
 | seal_start | do | info | request_id (per alarm run), entity_id, from_seq, to_seq | built |
 | seal_ok | do | info | request_id, entity_id, from_seq, to_seq, size, root, commit_sha, pending (unsealed after the seal), checkpoint_count, duration_ms | built; pending + checkpoint_count S11 |
 | seal_fail | do | error | request_id, entity_id, from_seq + to_seq (once a pending seal exists), pending, retry_in_ms, error_code (`key_mismatch`/`invalid_config` = signing, `git_push_*` = push), error | built; replaces planned `sign_fail` |
-| push_ok | git | info | request_id, entity_id, commit_sha, to_seq (seal only), attempt, duration_ms | built (`init` and seal) |
-| push_fail | git | error | request_id, entity_id, commit_sha, to_seq (seal only), attempt, error_code, error | built; one per failed attempt, final failure also thrown |
+| push_ok | git | info | request_id, entity_id, commit_sha, to_seq (seal only), size (cosign only), attempt, duration_ms | built (`init`, seal, cosign commit) |
+| push_fail | git | error | request_id, entity_id, commit_sha, to_seq (seal only), size (cosign only), attempt, error_code, error | built; one per failed attempt, final failure also thrown |
 | witness_email_set | do | info | request_id, entity_id, email_hash, changed | built |
 | witness_sent | email | info | request_id (alarm run or RPC), entity_id, size, email_hash, trigger (`daily`/`resend`) | built |
 | witness_fail | email | warn | request_id (alarm run), entity_id, size, retry_at (next daily run), error_code (`email_send_failed`), error | built (daily job only; resend failures are thrown) |
@@ -38,8 +38,10 @@ Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one 
 | alert_raised | do | error | request_id (alarm run), entity_id, alert (`seal_failing`/`signing_failed`/`backlog`/`witness_failing`/`self_check_failed`), seal_fail_streak, backlog, faults | built (S11); once per raise, not per retry |
 | alert_cleared | do | info | request_id (alarm run), entity_id, alert | built (S11) |
 | alert_email_fail | email | warn | request_id (alarm run), entity_id, alerts, email_hash, error_code, error | built (S11); not retried, alert stays active |
-| cosign_ok | witness | info | entity_id, size, witness | (planned) |
-| cosign_fail | witness | warn | entity_id, size, witness, error | (planned) |
+| cosign_ok | witness | info | request_id (alarm run), entity_id, witness (cosigner name), size, old_size (size the request extended from; after a 409, the size the witness named) | built (S14); cosignature verified, not yet committed |
+| cosign_fail | witness | warn / error | request_id (alarm run), entity_id, witness, size, error_code (`witness_rejected` = HTTP status or 409 size beyond the ledger, `invalid_signature` / `invalid_note` = bad reply, `invalid_key` = bad vkey, `TimeoutError`/fetch errors), error | built (S14); warn per witness, retried at the next daily run; error without witness/size when the run itself failed (repo read) |
+| cosig_pushed | witness | info | request_id (alarm run), entity_id, size, witnesses (new in this commit), commit_sha, duration_ms | built (S14); `checkpoints/<size>.cosig` landed |
+| cosig_push_fail | witness | error | request_id (alarm run), entity_id, retry_in_ms, error_code, error | built (S14); `pending_cosign` kept, pushed again at the next alarm (60 s); seals fail with `git_push_rejected` meanwhile only if the cosign commit actually landed |
 | token_issued | tokens | info | request_id, entity_id, scope (`read`), token_id, ttl, actor (`admin`) | built; after the `_admin` record succeeds |
 | token_revoked | tokens | info | request_id, entity_id, token_id, actor (`admin`) | built; after the `_admin` record succeeds |
 | keys_generated | keygen | info | request_id, key_name, key_ids, out | built |
@@ -61,6 +63,7 @@ Log fields, queried in Workers Logs Query Builder (filter `event`, group by `ent
 | repo_size | seal_ok `size` (entries) + `checkpoint_count` (files in flat `checkpoints/`, one per seal) | max(checkpoint_count), max(size) | built (S11); Artifacts reports no byte size |
 | witness_fail_count | witness_fail | count | built |
 | seal_fail_count | seal_fail | count, by error_code | built |
+| cosign_fail_count | cosign_fail | count, by witness, error_code | built (S14) |
 
 ## Alerts
 
@@ -73,6 +76,7 @@ Evaluated by LedgerDO at the end of every alarm run (`core/alerts.ts`, state in 
 | backlog | unsealed entries > `ALERT_BACKLOG` (1000) after the run | backlog <= threshold | built (S11) |
 | witness_failing | the daily witness send failed | the next daily send succeeds | built (S11) |
 | self_check_failed | self-check found a fault | the next self-check is clean | built (S11) |
+| external witness failing | - | - | not an alert (S14): `cosign_fail` is logged only; a stuck `pending_cosign` that blocks seals surfaces as `seal_failing` |
 
 Optional: a Cloudflare Monitor (Alerts > Monitors) on `alert_raised` for webhook / PagerDuty delivery; not set up.
 
@@ -93,9 +97,11 @@ Optional: a Cloudflare Monitor (Alerts > Monitors) on `alert_raised` for webhook
 3. `entity_id` + `seq` -> `seal_ok` with from_seq <= seq <= to_seq -> `size`, `root`, `commit_sha` (same `request_id` on its `push_ok`).
 4. `size` -> `push_ok` -> `commit_sha` -> `git show <sha>` in entity repo.
 5. `entity_id` + `size` -> first `witness_sent` with size >= it -> `email_hash` -> witness inbox copy (subject `Your ledger checkpoint: <size> entries`).
-6. Confirm with `ledger-verify inclusion` and `ledger-verify compare`.
-7. Tokens: `token_id` -> `token_issued`/`token_revoked` log (`request_id`, `entity_id`) -> `_admin` ledger entry `event_id` `token_issued:<token_id>` -> its `seal_ok` / `commit_sha` in repo `entity-_admin`.
-8. Alert email: `entity_id` + alert -> `alert_raised` -> its `request_id` (alarm run) -> `seal_fail` / `witness_fail` / `self_check_fail` with the same `request_id`.
+6. External witness: `entity_id` + `size` -> `cosign_ok` (witness, old_size) -> `cosig_pushed` with the same `request_id` -> `commit_sha` -> `checkpoints/<size>.cosig` in the repo.
+7. Confirm with `ledger-verify inclusion`, `ledger-verify compare`, and `ledger-verify check --witness <vkey>`.
+8. Tokens: `token_id` -> `token_issued`/`token_revoked` log (`request_id`, `entity_id`) -> `_admin` ledger entry `event_id` `token_issued:<token_id>` -> its `seal_ok` / `commit_sha` in repo `entity-_admin`.
+9. Alert email: `entity_id` + alert -> `alert_raised` -> its `request_id` (alarm run) -> `seal_fail` / `witness_fail` / `self_check_fail` with the same `request_id`.
+10. Force-pushed repo (S13 tamper demo; by design, not yet observed): `self_check_fail` faults `head_moved` + `latest_mismatch`, `remote_sha` = the foreign HEAD; a later seal -> `push_fail` `git_push_rejected`. Auditor side: `ledger-verify compare` with a witness email -> `held_mismatch`.
 
 ## Retention and audit
 
