@@ -5,12 +5,14 @@
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
 | Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: deployed at `ledger.dhruvvakharwala.dev`, all paths 404 |
-| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05); seal, alarm, init, witness (planned) |
-| Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | (planned); push proven in prod (S03 spike) |
-| git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git` | git objects, tree rewrite on written paths, pack, receive-pack push, report-status | built, not wired (seal wiring S06) |
+| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning (S06); seal, alarm, witness (planned) |
+| Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0 (S06); seal commits (planned) |
+| Repo provisioning | ledger-worker `service/provision`, `adapters/artifacts-repo`, `core/repo-files` | create-or-open repo, initial commit, adopt a crash-left initial commit | built (S06) |
+| Signing keys | ledger-worker `core/signing-keys`, `adapters/secrets-keys` | load `KEYS_JSON` + private JWKs, require signers = manifest active keys | built (S06) |
+| git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git` | git objects, tree rewrite on written paths, pack, receive-pack push, report-status | built; initial push wired via `init` (S06); seal wiring (planned) |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned) |
-| crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `Receipt` type | built |
+| crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `Receipt` type | built |
 | crypto-go | library | `go/crypto`: byte-identical Go port of crypto-ts (same vectors), ML-DSA-65 via circl, `Receipt` type | built |
 | SDKs (TS, Go) | library | app backend client | (planned) |
 | ledger-verify | Go CLI | clone, check, compare, inclusion | (planned) |
@@ -42,8 +44,8 @@ checkpoints/latest
 |---|---|---|
 | entries | seq PK, event_id UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at, prev_size | append-only; payload NULL in `hash_only`; sealed iff seq < `meta.last_sealed_size` |
 | frontier | level PK, hash BLOB | one row per set bit of size; level = height of the perfect subtree |
-| checkpoints | size PK, root BLOB, note, commit_sha, created_at | read for `prev_size`; written by seal (planned) |
-| meta | key PK, value | `entity_id` pinned on first append; other keys (planned) |
+| checkpoints | size PK, root BLOB, note, commit_sha, created_at | read for `prev_size`; size 0 written by `init`; seal rows (planned) |
+| meta | key PK, value | `entity_id` pinned on first append or `init`; `repo_name`, `head_sha`, `head_tree`, `witness_email` written by `init`; `last_sealed_size`, `last_witness_*` (planned) |
 
 Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no migrations yet.
 
@@ -65,13 +67,13 @@ Admin -> read token -> ledger-verify clone/check/compare -> intact or first bad 
 App -> inclusion proof + checkpoint -> ledger-verify inclusion
 
 ### Key generation
-keygen -> fresh out dir -> `private-*.jwk` (0600) + `keys/*.pub` + `keys/keys.json` -> operator loads JWKs into Secrets Store
+keygen -> fresh out dir -> `private-*.jwk` (0600) + `keys/*.pub` + `keys/keys.json` -> operator loads both JWKs + `keys.json` into Secrets Store
 
 ### Key rotation
 keygen `--rotate old keys.json` -> new keypair + keys.json (old + new) + rotation.json -> Secrets Store -> pubkey to repos -> dual-signed checkpoint -> new key only
 
 ### Onboarding
-App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
+App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> recorded? update `witness_email`, return -> create-or-open `entity-<id>` -> HEAD empty: load keys, sign checkpoint 0, initial commit, push (old oid 0*40) / HEAD = our signed root commit: adopt -> `transactionSync`: meta + checkpoint 0 row (Worker and SDK legs, first witness email planned)
 
 ## Decisions
 
@@ -118,5 +120,16 @@ App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
 | Frontier read from SQLite on every append, no in-memory copy | a rolled-back `transactionSync` cannot leave a stale cache |
 | Batch = one `transactionSync`; any bad event rolls back all | receipts all-or-nothing |
 | DO RPC errors thrown as `LedgerError`/`CryptoError` with `code` | own fields survive DO RPC (checked in workerd); caller maps `code` |
+| `keys.json` in Secrets Store (`KEYS_JSON`), not in code | sits next to the private JWKs it describes; rotation updates all three without a deploy |
+| Signers must equal the manifest's active keys (name + key id), else `key_mismatch` | a checkpoint must verify against the keys published in the repo |
+| entity_id charset = Artifacts repo-name charset (`[A-Za-z0-9._-]+`), enforced in append and `init` | every ledger can get a repo `entity-<id>` |
+| `init` adopts an existing HEAD only if it is a root commit whose `checkpoints/0` is this origin's empty checkpoint signed by every active key; else `corrupt_state` | covers a crash between push and meta write; never adopts foreign history |
+| No lock on concurrent `init`; server compare-and-swap rejects the second push (`git_push_rejected`) | retry is idempotent once one push is recorded |
+| `init` on a recorded ledger only updates `witness_email` | idempotent upsert; no network, no secret reads |
+| Secrets read only when a checkpoint is signed or verified | recorded-ledger `init` touches no secrets |
+| `checkpoints/latest` written from the first commit | readers never special-case an unsealed repo |
+| Creation token revoked; each push mints a 300 s write token | creation token TTL is not ours to choose |
+| `head_tree` stored next to `head_sha` | seal reads base trees without reading the commit |
+| `key_name` meta not stored | checkpoint notes name their keys; add when rotation needs it |
 | crypto-ts key types taken from global `crypto.subtle` | same source typechecks under Node types and workerd types |
 | DO tests in workerd via `@cloudflare/vitest-plugin` | real SQLite, `transactionSync`, RPC; `node:sqlite` shim would not be workerd |

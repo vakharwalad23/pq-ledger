@@ -16,9 +16,9 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 |---|---|---|---|---|---|---|
 | SDK | Worker | HTTPS JSON | HMAC `X-Ledger-Sig` + `X-Ledger-Ts` | event envelope -> receipt | retry with `event_id` idempotency | (planned) |
 | Worker | LedgerDO | DO RPC, `idFromName(entity_id)` | internal | event(s) or read args + request_id -> receipt(s) / proof | thrown error keeps `code` across RPC; worker maps to HTTP (planned) | DO side built (S05); worker calls (planned) |
-| LedgerDO | Artifacts | git smart HTTP `POST <remote>/git-receive-pack`, `report-status`, no side-band | `Authorization: Bearer <write token>`, 300s TTL | ref update `<head or 0*40> <new> refs/heads/main` + pack of new objects | non-2xx -> `LedgerError` `git_push_http`; head moved -> `ng` (reason text varies by server); retry/backoff + idempotent on toSeq (planned) | adapter built, proven in prod and local simulator (S03); wiring (planned) |
-| LedgerDO | Artifacts binding | binding | account | create repo, tokens, `readTree` for base trees, `log`/`readFile` readback | missing tree -> `LedgerError` `missing_git_tree` | `readTree` reader built; rest (planned) |
-| LedgerDO | Secrets Store | binding | account | ML-DSA / Ed25519 JWK | seal aborts, alert | (planned) |
+| LedgerDO | Artifacts | git smart HTTP `POST <remote>/git-receive-pack`, `report-status`, no side-band | `Authorization: Bearer <write token>`, 300s TTL | ref update `<head or 0*40> <new> refs/heads/main` + pack of new objects | non-2xx -> `LedgerError` `git_push_http`; head moved -> `ng` (reason text varies by server) -> `git_push_rejected` on `init`; retry/backoff + idempotent on toSeq (planned) | built: initial push via `init` (S06); seal push (planned) |
+| LedgerDO | Artifacts binding | binding | account | `init`: create (`ALREADY_EXISTS` -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (`checkpoints/0`), createToken write 300s; `readTree` for seal base trees | `ArtifactsError` codes pass through; missing tree -> `LedgerError` `missing_git_tree` | built for `init` (S06); `readTree` reader built, seal use (planned) |
+| LedgerDO | Secrets Store | binding | account | `KEYS_JSON` (keys.json), ML-DSA / Ed25519 private JWK | bad JSON / shape -> `invalid_config`; signer not active in keys.json -> `key_mismatch`; `init` fails, nothing pushed | built (`init`); seal (planned) |
 | keygen | Secrets Store | `wrangler secrets-store secret create` (manual, interactive) | wrangler login | private JWK files | operator retries | built |
 | LedgerDO | Email Service | binding | account | signed checkpoint text | retry next day | (planned) |
 | LedgerDO | External witness | HTTPS | witness key | checkpoint + consistency proof -> cosig | skip, log | (planned) |
@@ -34,9 +34,10 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | EMAIL | send_email | sender `ledger@dhruvvakharwala.dev` only | deployed |
 | MLDSA_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `MLDSA_PRIVATE_KEY` | deployed |
 | ED25519_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `ED25519_PRIVATE_KEY` | deployed |
+| KEYS_JSON | Secrets Store | `default_secrets_store` / `KEYS_JSON` (keygen `keys/keys.json`) | binding added (S06); prod secret not created, not deployed |
 | API_HMAC_SECRET | Secrets Store | `default_secrets_store` / `API_HMAC_SECRET` | deployed |
 | ADMIN_TOKEN | Secrets Store | `default_secrets_store` / `ADMIN_TOKEN` | deployed |
-| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR`, `WITNESS_TZ`, `PAYLOAD_MODE`, `EVENT_TYPES` | deployed, domain `dhruvvakharwala.dev` |
+| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR`, `WITNESS_TZ`, `PAYLOAD_MODE`, `EVENT_TYPES` | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), not deployed |
 
 ## Endpoints
 
@@ -66,11 +67,11 @@ Every path currently returns `404 {"error":"not_found"}` until routes are built.
 
 ## LedgerDO RPC
 
-Every method takes `requestId` last (logged as `request_id`). Methods are sync; callers get a promise.
+Every method takes `requestId` last (logged as `request_id`). Methods are sync except `init`; callers get a promise.
 
 | Method | Input | Output | Errors | Status |
 |---|---|---|---|---|
-| init | entity_id, witness_email | repo info | - | (planned) |
+| init | entityId, witnessEmail, requestId | `InitResult` | `invalid_entity_id`, `invalid_email`, `entity_mismatch`, `invalid_config`, `key_mismatch`, `git_push_rejected`, `git_push_http`, `corrupt_state`, `ArtifactsError` codes | built (async) |
 | append | event, requestId | `Receipt` | `invalid_event`, `entity_mismatch`, `event_id_conflict` | built |
 | appendBatch | event[], requestId | `Receipt[]` (input order) | same as append; empty batch -> `invalid_event`; any error rolls back the batch | built |
 | getReceipt | seq, requestId | `Receipt` as first issued | `not_found` | built |
@@ -87,7 +88,10 @@ Every method takes `requestId` last (logged as `request_id`). Methods are sync; 
 ## Payloads
 
 - Envelope: `event_id`, `type`, `entity_id`, `ts`, `actor`, `ip`, `device`, `data` (field validation in Worker, planned)
-- LedgerDO event input (`LedgerEvent`, `apps/ledger-worker/src/core/event.ts`): JSON object, non-empty string `event_id` and `entity_id`, JCS-canonicalizable (finite numbers, no lone surrogates)
+- LedgerDO event input (`LedgerEvent`, `apps/ledger-worker/src/core/event.ts`): JSON object, non-empty string `event_id`, `entity_id` matching `[A-Za-z0-9._-]+`, JCS-canonicalizable (finite numbers, no lone surrogates)
+- `init` input: `entity_id` as above (`invalid_entity_id`); `witness_email` `local@domain.tld` shape, <= 254 chars (`invalid_email`)
+- `InitResult` (`apps/ledger-worker/src/service/provision.ts`): `repo` (`entity-<entity_id>`), `size` (latest checkpoint size), `head_sha` (current repo HEAD)
+- Initial repo commit: `README.md`, `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub` (active vkey per alg + `\n`), `keys/keys.json` (manifest, 2-space JSON + `\n`), `checkpoints/0` = `checkpoints/latest` (signed empty checkpoint, origin `ORIGIN_PREFIX + entity_id`, root `SHA-256("")`); no parents; message `init <entity_id> size=0 root=<b64>`; author/committer `ledger-bot <GIT_AUTHOR_EMAIL>`; branch `main`
 - Leaf: `leafHash(UTF-8(canonicalJson(event)))` over the whole event as received; `full` mode stores that canonical JSON as `payload`, `hash_only` stores none
 - `InclusionProof` (crypto-ts `contract.ts`): `entity_id`, `seq`, `size`, `leaf_hash`, `proof` (RFC 9162 audit path, std base64, leaf side first)
 - `ConsistencyProof` (crypto-ts `contract.ts`): `entity_id`, `old_size`, `new_size`, `proof` (RFC 9162, std base64); Go types (planned, S10)
