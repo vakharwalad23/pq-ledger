@@ -79,13 +79,7 @@ func SignerFromJWK(name string, jwk []byte) (NoteSigner, error) {
 }
 
 func VerifierFromVkey(vkey string) (NoteVerifier, error) {
-	// base64 may itself contain '+', so only the first two separate fields
-	name, rest, _ := strings.Cut(vkey, "+")
-	idHex, encoded, _ := strings.Cut(rest, "+")
-	if !isValidKeyName(name) {
-		return NoteVerifier{}, errorf(ErrInvalidKey, "invalid key name %q", name)
-	}
-	typed, err := decodeBase64(encoded)
+	name, idHex, typed, err := parseVkey(vkey)
 	if err != nil {
 		return NoteVerifier{}, err
 	}
@@ -103,6 +97,17 @@ func VerifierFromVkey(vkey string) (NoteVerifier, error) {
 		return NoteVerifier{}, err
 	}
 	return NoteVerifier{Name: name, KeyID: id, Algorithm: alg.name, verify: verify}, nil
+}
+
+func parseVkey(vkey string) (name, idHex string, typed []byte, err error) {
+	// base64 may itself contain '+', so only the first two separate fields
+	name, rest, _ := strings.Cut(vkey, "+")
+	idHex, encoded, _ := strings.Cut(rest, "+")
+	if !isValidKeyName(name) {
+		return "", "", nil, errorf(ErrInvalidKey, "invalid key name %q", name)
+	}
+	typed, err = decodeBase64(encoded)
+	return name, idHex, typed, err
 }
 
 func SignNote(text string, signers []NoteSigner) (string, error) {
@@ -166,7 +171,7 @@ func VerifyNote(note string, verifiers []NoteVerifier) (VerifiedNote, error) {
 		used[i] = true
 		v := verifiers[i]
 		if v.verify == nil {
-			return VerifiedNote{}, errorf(ErrInvalidKey, "verifier %q not built by VerifierFromVkey", v.Name)
+			return VerifiedNote{}, errorf(ErrInvalidKey, "verifier %q not built by VerifierFromVkey or CosignerFromVkey", v.Name)
 		}
 		if !v.verify(message, sig.signature) {
 			return VerifiedNote{}, errorf(ErrInvalidSignature, "bad signature from %s", sig.name)
