@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { artifactsRepoHost } from "../src/adapters/artifacts-repo.ts";
 import { commitObject } from "../src/core/git-objects.ts";
 import { MAIN_REF } from "../src/core/repo-files.ts";
+import { nextWitnessAt } from "../src/core/witness-schedule.ts";
 import type { LedgerDO } from "../src/ledger-do.ts";
 import {
   AUTHOR,
@@ -17,6 +18,7 @@ import {
   REQUEST_ID,
   type Stub,
   WITNESS,
+  WITNESS_SCHEDULE,
   expectRejection,
   keys,
   loadKeys,
@@ -90,6 +92,7 @@ describe("provisionLedger", () => {
       head_sha: info.head_sha,
       head_tree: log[0]?.treeHash,
       witness_email: WITNESS,
+      witness_due_at: String(nextWitnessAt(NOW, WITNESS_SCHEDULE)),
     });
     expect(await storedCheckpoints(stub)).toEqual([
       { size: 0, commit_sha: info.head_sha, note },

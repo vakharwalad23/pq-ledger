@@ -24,6 +24,7 @@ import {
   prepareSeal,
   pushPreparedSeal,
 } from "../src/service/seal.ts";
+import { witnessDueAt } from "../src/service/witness.ts";
 import {
   AUTHOR,
   REQUEST_ID,
@@ -50,6 +51,12 @@ function makeEvents(entityId: string, from: number, to: number): LedgerEvent[] {
 
 function leavesOf(receipts: readonly Receipt[]): Hash32[] {
   return receipts.map(({ leaf_hash }) => asHash32(fromBase64(leaf_hash)));
+}
+
+function witnessDueOf(stub: Stub): Promise<number | null> {
+  return runInDurableObject(stub, (_: LedgerDO, state) =>
+    witnessDueAt(sqlLedgerStore(state.storage)),
+  );
 }
 
 function alarmOf(stub: Stub): Promise<number | null> {
@@ -111,7 +118,8 @@ describe("seal alarm", () => {
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     const status = await stub.status(REQUEST_ID);
     expect(status).toMatchObject({ size: 3, sealed_size: 3, pending: 0 });
-    expect(await alarmOf(stub)).toBeNull();
+    // nothing left to seal: the alarm waits for the next witness run
+    expect(await alarmOf(stub)).toBe(await witnessDueOf(stub));
 
     const note = await stub.getCheckpoint(null, REQUEST_ID);
     expect(await stub.getCheckpoint(3, REQUEST_ID)).toBe(note);
@@ -234,6 +242,8 @@ describe("seal alarm", () => {
       pending: 0,
       repo: null,
       head_sha: null,
+      last_witness_size: null,
+      last_witness_at: null,
     });
     await expectRejection(stub.getCheckpoint(null, REQUEST_ID), "not_found");
   });

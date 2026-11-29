@@ -11,6 +11,7 @@ type LedgerErrorCode =
   | "invalid_email"
   | "entity_mismatch"
   | "event_id_conflict"
+  | "email_send_failed"
   | "not_found"
   | "corrupt_state";
 

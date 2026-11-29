@@ -16,6 +16,7 @@ export const ORIGIN_PREFIX = "example.com/ledger/v1/";
 export const AUTHOR = { name: LEDGER_BOT_NAME, email: "ledger@example.com" };
 export const WITNESS = "witness@example.com";
 export const NOW = Date.UTC(2026, 10, 29);
+export const WITNESS_SCHEDULE = { hour: 9, timeZone: "UTC" };
 export const keys = testKeys(signedNoteVectors.jwk);
 export const noLog: PushLog = () => undefined;
 export const loadKeys = () =>
@@ -41,6 +42,7 @@ export function provisionIn(
         loadKeys,
         originPrefix: ORIGIN_PREFIX,
         author: AUTHOR,
+        witnessSchedule: WITNESS_SCHEDULE,
         now: () => NOW,
         sleep: () => Promise.resolve(),
       },

@@ -54,6 +54,8 @@
     "MAX_BATCH": "500",
     "WITNESS_EMAIL_HOUR": "9",
     "WITNESS_TZ": "Asia/Kolkata",
+    "WITNESS_FROM": "ledger@dhruvvakharwala.dev",
+    "VERIFY_URL": "https://ledger.dhruvvakharwala.dev/verify",
     "PAYLOAD_MODE": "full",
     "EVENT_TYPES": "",
   },
