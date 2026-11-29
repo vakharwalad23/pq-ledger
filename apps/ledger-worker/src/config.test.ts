@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parsePositiveInt, parseWitnessSchedule } from "./config.ts";
+import {
+  parseEventTypes,
+  parsePositiveInt,
+  parseWitnessSchedule,
+} from "./config.ts";
 import { hasCode } from "./core/test-support.ts";
 
 test("positive integer config rejects zero, signs, decimals and junk", () => {
@@ -33,4 +37,13 @@ test("witness schedule takes an hour 0-23 and an IANA zone", () => {
       `${hour} ${zone}`,
     );
   }
+});
+
+test("event types split on commas, trimmed, empty means any", () => {
+  assert.deepEqual(parseEventTypes(""), new Set());
+  assert.deepEqual(parseEventTypes(" , "), new Set());
+  assert.deepEqual(
+    parseEventTypes("login, payment ,login"),
+    new Set(["login", "payment"]),
+  );
 });

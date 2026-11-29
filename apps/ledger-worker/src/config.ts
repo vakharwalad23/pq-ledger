@@ -44,3 +44,13 @@ export function parseWitnessSchedule(
   }
   return { hour: Number(hour), timeZone };
 }
+
+// comma-separated allowlist; empty means any event type
+export function parseEventTypes(value: string): ReadonlySet<string> {
+  return new Set(
+    value
+      .split(",")
+      .map((type) => type.trim())
+      .filter((type) => type !== ""),
+  );
+}

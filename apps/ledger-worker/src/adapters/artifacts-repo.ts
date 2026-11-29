@@ -1,7 +1,7 @@
 import { asGitOid } from "../core/git-objects.ts";
 import { receivePackRequest } from "../core/receive-pack.ts";
 import { MAIN_BRANCH } from "../core/repo-files.ts";
-import type { LedgerRepo, RepoHost } from "../service/repo.ts";
+import type { LedgerRepo, RepoHost, RepoTokens } from "../service/repo.ts";
 import { artifactsTreeReader, pushReceivePack } from "./artifacts-git.ts";
 
 const WRITE_TOKEN_TTL_S = 300;
@@ -18,17 +18,44 @@ export function artifactsRepoHost(artifacts: Artifacts): RepoHost {
   };
 }
 
+// existing repo only; never creates one
+export function artifactsRepoTokens(
+  artifacts: Artifacts,
+): (name: string) => Promise<RepoTokens> {
+  return async (name) => {
+    const { repo, remote } = await getRepo(artifacts, name, null);
+    return {
+      remote,
+      issueRead: (ttlSeconds) => repo.createToken("read", ttlSeconds),
+      list: async () => (await repo.listTokens()).tokens,
+      revoke: (tokenId) => repo.revokeToken(tokenId),
+      [Symbol.dispose]: () => {
+        repo[Symbol.dispose]();
+      },
+    };
+  };
+}
+
 async function openRepo(
   artifacts: Artifacts,
   name: string,
   creationToken: string | null,
 ): Promise<LedgerRepo> {
+  const { repo, remote } = await getRepo(artifacts, name, creationToken);
+  return ledgerRepo(repo, remote);
+}
+
+async function getRepo(
+  artifacts: Artifacts,
+  name: string,
+  creationToken: string | null,
+): Promise<{ repo: ArtifactsRepo; remote: string }> {
   const repo = await artifacts.get(name);
   try {
     // the creation token's TTL is not ours to pick; every push mints a short-lived one
     if (creationToken !== null) await repo.revokeToken(creationToken);
     const { remote } = await repo.info();
-    return ledgerRepo(repo, remote);
+    return { repo, remote };
   } catch (err) {
     repo[Symbol.dispose]();
     throw err;
