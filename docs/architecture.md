@@ -90,7 +90,7 @@ App -> `GET /proof/inclusion?seq&size` + `GET /checkpoint?size` -> `ledger-verif
 keygen -> fresh out dir -> `private-*.jwk` (0600) + `keys/*.pub` + `keys/keys.json` -> operator loads both JWKs + `keys.json` into Secrets Store
 
 ### Key rotation
-keygen `--rotate old keys.json` -> new keypair + keys.json (old + new) + rotation.json -> Secrets Store -> pubkey to repos -> dual-signed checkpoint -> new key only
+keygen `--rotate old keys.json` -> new keypair + keys.json (old + new) + rotation.json (built) -> Secrets Store -> pubkey to repos -> dual-signed checkpoint -> new key only (planned: repo and LedgerDO side not built)
 
 ### Onboarding
 App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> recorded? update `witness_email`, return -> create-or-open `entity-<id>` -> HEAD empty: load keys, sign checkpoint 0, initial commit, push (old oid 0*40) / HEAD = our signed root commit: adopt -> `transactionSync`: meta + checkpoint 0 row + `witness_due_at` -> first witness email (checkpoint 0 or newer) at the next witness hour (SDK `init` -> `POST /init`)
@@ -243,6 +243,8 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | Cosignature vector signed by transparency-dev/formats (test-only) | no live witness has our origins; the reference implementation is the interop check |
 | `--witness` cosig check: pinned witness lines must verify, >= 1 cosig per pinned witness | a forger who re-signs checkpoints with their own key (passes `check`) cannot fix the witness lines; deleting them leaves `missing_cosig`; cosigs older than the forgery still verify, so coverage up to the forged range shows in `cosigned` |
 | Held checkpoint found in text: checkpoint lines, blank line, em-dash lines (CRLF normalized) | witness emails can be saved as text without editing; raw MIME (`.eml` quoted-printable) not decoded |
+| SDKs cover the write path only: init, append, appendBatch, latest checkpoint, inclusion proof; Go also `ResendWitness` | what an app backend needs per record; ceiling: receipt, consistency proof, checkpoint by size, witness email and admin calls (and TS resend) go through the HTTP API directly |
+| No CI workflow; TS and Go gates and the `integration` tag run locally | single maintainer; ceiling: add a GitHub Actions workflow running `pnpm -r typecheck lint test` and `go test -race` before outside contributions |
 | `clone` shells out to the git CLI | auditors have git; go-git would add a large dependency tree for one call |
 | Clone token passed via `GIT_CONFIG_*` env, `GIT_ASKPASS` and `credential.helper` cleared | token stays out of argv and `.git/config`; IDE terminals export `GIT_ASKPASS`, which made a 401 hang instead of fail (found on prod 2026-11-29) |
 | ledger-verify checks run over `io/fs.FS` | `os.DirFS` in the CLI, `fstest.MapFS` in tests; no temp repos for tamper cases |
