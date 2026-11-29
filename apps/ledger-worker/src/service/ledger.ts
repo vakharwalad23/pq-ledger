@@ -41,7 +41,7 @@ export interface AppendOptions {
   readonly now: () => number;
 }
 
-export interface AppendResult {
+interface AppendResult {
   readonly receipt: Receipt;
   readonly duplicate: boolean;
 }
