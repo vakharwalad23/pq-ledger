@@ -10,7 +10,7 @@ import {
 } from "../core/seal-state.ts";
 import type { SigningKeys } from "../core/signing-keys.ts";
 import type { PushLog } from "./git-push.ts";
-import type { LedgerStore, MetaKey } from "./ledger.ts";
+import { type LedgerStore, requireMeta } from "./ledger.ts";
 import type { RepoHead, RepoHost } from "./repo.ts";
 import { type SealPushDeps, pushSeal } from "./seal-push.ts";
 
@@ -108,12 +108,4 @@ export async function pushPreparedSeal(
     store.deleteMeta("pending_seal");
   });
   return head;
-}
-
-function requireMeta(store: LedgerStore, key: MetaKey): string {
-  const value = store.meta(key);
-  if (value === null) {
-    throw new LedgerError("corrupt_state", `meta ${key} missing after init`);
-  }
-  return value;
 }
