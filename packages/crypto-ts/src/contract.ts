@@ -9,3 +9,20 @@ export interface Receipt {
   // latest signed checkpoint size when the entry was accepted; later proofs extend from it
   readonly prev_size: number;
 }
+
+export interface InclusionProof {
+  readonly entity_id: string;
+  readonly seq: number;
+  readonly size: number;
+  readonly leaf_hash: string;
+  // RFC 9162 audit path, standard base64, leaf side first
+  readonly proof: readonly string[];
+}
+
+export interface ConsistencyProof {
+  readonly entity_id: string;
+  readonly old_size: number;
+  readonly new_size: number;
+  // RFC 9162 consistency path, standard base64
+  readonly proof: readonly string[];
+}

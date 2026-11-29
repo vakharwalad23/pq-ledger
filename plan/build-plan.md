@@ -12,7 +12,7 @@ Status: `todo` | `in-progress` | `done` | `blocked`
 | S02 | 3 | feat/s02-crypto-ts | 1 | done | Hashing is sync `node:crypto` createHash (for transactionSync), signing is Web Crypto JWK; only Node-tested, confirm both in workerd in S05.<br>S04 Go: JCS sorts keys by UTF-16 units, base64 strict, Go json turns lone surrogates into U+FFFD (read invalid vectors raw); hybrid ML-DSA vector is self-signed, Go verify is the cross-check.<br>Receipt: seq 0-based, hashes std base64, received_at unix ms, prev_size = latest checkpoint size at accept; frontier = nodes largest-first (6a may reshape `frontier` table). |
 | S03 | 5 (spike) | spike/s03-artifacts-push | 1 | done | Push proven from deployed DO (prod) and local simulator: raw receive-pack (isomorphic-git dropped), `Bearer` token, new repo empty (old oid 0*40), base trees via `readTree`; spike repos deleted.<br>S05: worker cannot typecheck crypto-ts (`node:crypto` webcrypto `CryptoKey`/`JsonWebKey` clash with workers types; workers `JsonWebKey` needs `kty`); signing + sync hashing confirmed in workerd.<br>S06: git module built but unwired; add head commit + tree in SQLite, retry, toSeq idempotency, `push_ok`/`push_fail`; stale head `ng` reason differs (prod `stale ref`, git `incorrect old value provided`): treat any `ng` as rejected, re-read HEAD; flat `checkpoints/` tree grows per seal. |
 | S04 | 4 | feat/s04-crypto-go | 3 | done | `go/crypto` (module `github.com/vakharwalad23/pq-ledger/go`): `CanonicalJSON` takes JSON text (`json.Marshal` Go values first); sizes `uint64`, checkpoint capped 2^53-1; errors are `Err*` sentinels with the TS code texts; `SignerFromJWK` takes Web Crypto JWK bytes.<br>ML-DSA-65 via circl v1.6.5 until stdlib `crypto/mldsa` is public; Go-signed notes verify in crypto-ts and vice versa; `signed-note.json` gained `jwk` test-only keys.<br>S09/S10: staticcheck via `go run ...@v0.8.2` (a go1.24-built binary cannot load the module); no CI workflow yet, Go gates are local; in Go source write the em dash as `\xe2\x80\x94`, never a raw char. |
-| S05 | 6a | feat/s05-ledger-do-append | 3 | todo | tables, append, appendBatch, receipts, proofs |
+| S05 | 6a | feat/s05-ledger-do-append | 3 | done | Leaf = `leafHash(canonicalJson(event))`, event only; dedupe on `event_id` (other content -> `event_id_conflict`); `prev_size` stored per entry; no `sealed` column (sealed iff seq < `last_sealed_size`); first append pins `meta.entity_id`.<br>S06: append does not schedule the alarm yet (`setAlarm` needs `alarm()`); `init`, `getCheckpoint`, `status` left; schema is `CREATE TABLE IF NOT EXISTS`, no migrations (nothing deployed), `checkpoints.commit_sha` NOT NULL.<br>DO tests run in workerd via `@cloudflare/vitest-plugin`: wrap RPC calls in `Promise.resolve` before `expect().rejects`. S08: RPC errors keep `code`, DO does not log failures. S10: Go proof types not added. |
 | S06 | 5, 6b, 7 | feat/s06-seal-push-provision | 5 spike, 6a | todo | git module, alarm seal, repo provisioning |
 | S07 | 8, 9 | feat/s07-witness | 6b | todo | |
 | S08 | 10, 11 | feat/s08-api-tokens | 6b | todo | |
@@ -122,14 +122,14 @@ Milestones (dev -> main, tag):
 One instance per entity (`idFromName(entity_id)`).
 
 SQLite tables:
-- `entries(seq INTEGER PK, leaf_hash BLOB, payload TEXT NULL, received_at INTEGER, sealed INTEGER DEFAULT 0)`
-- `frontier(level INTEGER PK, hash BLOB)`
+- `entries(seq INTEGER PK, event_id TEXT UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at INTEGER, prev_size INTEGER)`; sealed iff `seq < last_sealed_size` (no per-entry flag)
+- `frontier(level INTEGER PK, hash BLOB)`: one row per set bit of size
 - `checkpoints(size INTEGER PK, root BLOB, note TEXT, commit_sha TEXT, created_at INTEGER)`
 - `meta(key TEXT PK, value TEXT)`: `entity_id`, `repo_name`, `head_sha`, `last_sealed_size`, `witness_email`, `last_witness_size`, `last_witness_at`, `key_name`
 
 RPC methods:
 - `init(entity_id, witness_email)`: provision repo via #7, write meta
-- `append(event)`: validate, canonicalize, leaf hash, assign seq, insert, update frontier, schedule alarm if none, return receipt
+- `append(event)`: validate, canonicalize, leaf hash (canonical event only), dedupe `event_id`, assign seq, insert, update frontier, schedule alarm if none (S06), return receipt
 - `appendBatch(events[])`: same, single transaction
 - `getReceipt(seq)`
 - `getCheckpoint(size?)`: latest or specific
@@ -154,6 +154,7 @@ Alarm handler (single alarm, multiplexed):
 Invariants:
 - seq strictly increasing, no gaps
 - never mutate or delete `entries`
+- one entity per DO: first write pins `meta.entity_id`
 - checkpoint size monotonic
 
 ## 7. Repo Provisioning Module
@@ -268,7 +269,7 @@ Commands:
 ## 15. Test Suite
 
 - Shared test vectors: canonical JSON, leaf, node, roots, proofs, checkpoints, signed notes (TS + Go)
-- DO unit tests (`@cloudflare/vitest-pool-workers`): append ordering, concurrent appends, alarm seal, idempotent push, witness scheduling
+- DO unit tests (`@cloudflare/vitest-plugin`, renamed from vitest-pool-workers): append ordering, concurrent appends, alarm seal, idempotent push, witness scheduling
 - Git push integration test against a real Artifacts repo
 - CLI tests: intact repo, edited entry, deleted entry, reordered entries, forged checkpoint, rolled-back history, force-pushed history
 - Load test: appends/sec per DO, seal time vs batch size

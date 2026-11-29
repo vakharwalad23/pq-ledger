@@ -7,14 +7,19 @@ See `.claude/rules/logging.md` for required fields.
 ## Event catalog
 
 CLI tools (keygen) log JSON lines to stderr; `request_id` is a per-run UUID.
+Worker and LedgerDO log one JSON object per line via `apps/ledger-worker/src/logger.ts` (console method = level).
+LedgerDO logs one event per successful RPC; failed RPCs throw and are logged once by the caller (worker, planned).
 
 | Event | Component | Level | Key fields | Status |
 |---|---|---|---|---|
 | request_in | worker | info | request_id, method, path, entity_id | (planned) |
 | request_out | worker | info | request_id, status, duration_ms | (planned) |
 | auth_fail | worker | warn | request_id, reason | (planned) |
-| append | do | info | request_id, entity_id, seq | (planned) |
-| append_dup | do | info | entity_id, event_id, seq | (planned) |
+| append | do | info | request_id, entity_id, seq, event_id | built |
+| append_dup | do | info | request_id, entity_id, seq, event_id | built (single append retry) |
+| append_batch | do | info | request_id, entity_id, count, dup_count, from_seq, to_seq (new entries only; absent if all dups) | built |
+| receipt_served | do | info | request_id, entity_id, seq | built |
+| proof_served | do | info | request_id, entity_id, kind (`inclusion`/`consistency`), seq + size or old_size + new_size | built |
 | seal_start | do | info | entity_id, from_seq, to_seq | (planned) |
 | seal_ok | do | info | entity_id, size, root, duration_ms | (planned) |
 | sign_fail | do | error | entity_id, size, error_code | (planned) |
@@ -44,7 +49,7 @@ CLI tools (keygen) log JSON lines to stderr; `request_id` is a per-run UUID.
 ## Tracing an issue
 
 1. Start from what you have: `request_id`, `entity_id`, `event_id`, or `seq`.
-2. `request_id` -> `request_in`/`append` -> `entity_id`, `seq`.
+2. `request_id` or `event_id` -> `request_in`/`append`/`append_batch` -> `entity_id`, `seq`.
 3. `entity_id` + `seq` -> `seal_ok` covering seq -> `size`, `root`.
 4. `size` -> `push_ok` -> `commit_sha` -> `git show <sha>` in entity repo.
 5. `size` -> `witness_sent` -> witness inbox copy.

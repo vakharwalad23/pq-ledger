@@ -17,7 +17,8 @@ import {
   keyId,
 } from "./keyid.ts";
 
-type CryptoKey = webcrypto.CryptoKey;
+// taken from the global subtle so it is Node's or workerd's key type, whichever compiles this
+type CryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 type SignatureSpec = (typeof SIGNATURE_ALGORITHMS)[number];
 
 const SIGNATURE_PREFIX = "\u2014 ";
@@ -74,7 +75,7 @@ export async function signerFromJwk(
     name,
     keyId: await keyId(name, spec.sigType, publicKey),
     algorithm: spec.alg,
-    privateKey: await importJwk(spec, fields, "sign"),
+    privateKey: await importJwk(spec, { ...fields, ...spec.jwk }, "sign"),
   };
 }
 
@@ -193,7 +194,8 @@ function parseSignatureLine(line: string): {
 
 async function importJwk(
   spec: SignatureSpec,
-  jwk: webcrypto.JsonWebKey,
+  // workerd's JsonWebKey requires kty
+  jwk: webcrypto.JsonWebKey & { readonly kty: string },
   usage: "sign" | "verify",
 ): Promise<CryptoKey> {
   try {

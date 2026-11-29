@@ -24,7 +24,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | migration tag `v1` (`new_sqlite_classes: [LedgerDO]`) |
 | Used in | apps/ledger-worker (LedgerDO) |
 | Why | single-writer per entity, strong ordering, alarms |
-| How used | binding `LEDGER`; `ctx.storage.sql`, `transactionSync`, alarms (planned) |
+| How used | binding `LEDGER`, `idFromName(entity_id)`; `ctx.storage.sql` schema in `blockConcurrencyWhile`, append in `transactionSync`; alarms (planned) |
 | Alternatives considered | D1 (no per-entity single writer) |
 | What breaks if changed | seq ordering guarantees |
 | Status | GA |
@@ -201,6 +201,32 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Status | GA |
 | Added | 2026-11-28 |
 
+### vitest
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 4.1.12 |
+| Used in | apps/ledger-worker (`test/`, `vitest.config.ts`) |
+| Why | runner required by the Workers test plugin |
+| How used | `vitest run` after `node --test` in the worker `test` script; `include: test/**/*.test.ts` keeps node tests out |
+| Alternatives considered | 5.1.2 (released 2026-11-25, too new); `node --test` alone (cannot run workerd) |
+| What breaks if changed | plugin peer range `^4.1.0 \|\| ^5.0.0` |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### @cloudflare/vitest-plugin
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 1.10.0 (miniflare 5.20261127.0-beta, same as wrangler 4.169.0) |
+| Used in | apps/ledger-worker DO tests |
+| Why | runs LedgerDO in workerd with real SQLite, `transactionSync` and RPC |
+| How used | `cloudflareTest({ wrangler: { configPath } })` loads the full wrangler config; `env` from `cloudflare:workers`, `runInDurableObject` from `cloudflare:test`; types via `@cloudflare/vitest-plugin/types` |
+| Alternatives considered | `@cloudflare/vitest-pool-workers` 0.23.0 (deprecated rename, bundles wrangler 4.124 / older miniflare); `node:sqlite` shim (not workerd) |
+| What breaks if changed | DO tests; wrap RPC calls in `Promise.resolve` before `expect().rejects`, or property reads on the `RpcPromise` proxy start pipelined calls whose rejections fail the run as unhandled |
+| Status | GA (miniflare dependency is a beta build) |
+| Added | 2026-11-29 |
+
 ### Go
 | Field | Value |
 |---|---|
@@ -255,7 +281,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Status | GA |
 | Added | 2026-11-29 |
 
-(planned: zod, Go slog, vitest-pool-workers)
+(planned: zod, Go slog)
 
 ## Change log
 
@@ -284,3 +310,6 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | github.com/cloudflare/circl | added | - -> v1.6.5 | Go ML-DSA-65 |
 | 2026-11-29 | golang.org/x/sys | added | - -> v0.47.0 | indirect via circl |
 | 2026-11-29 | staticcheck | added | - -> v0.8.2 | Go lint via go run |
+| 2026-11-29 | vitest | added | - -> 4.1.12 | worker DO tests |
+| 2026-11-29 | @cloudflare/vitest-plugin | added | - -> 1.10.0 | DO tests in workerd |
+| 2026-11-29 | @pq-ledger/crypto-ts | new use | workspace | ledger-worker imports crypto-ts (LedgerDO append, proofs) |

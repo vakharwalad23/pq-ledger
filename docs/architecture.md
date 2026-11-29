@@ -5,7 +5,7 @@
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
 | Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: deployed at `ledger.dhruvvakharwala.dev`, all paths 404 |
-| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | scaffold: empty class + migration |
+| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05); seal, alarm, init, witness (planned) |
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | (planned); push proven in prod (S03 spike) |
 | git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git` | git objects, tree rewrite on written paths, pack, receive-pack push, report-status | built, not wired (seal wiring S06) |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
@@ -36,10 +36,21 @@ checkpoints/<size>.cosig
 checkpoints/latest
 ```
 
+## LedgerDO storage (per entity, SQLite)
+
+| Table | Columns | Notes |
+|---|---|---|
+| entries | seq PK, event_id UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at, prev_size | append-only; payload NULL in `hash_only`; sealed iff seq < `meta.last_sealed_size` |
+| frontier | level PK, hash BLOB | one row per set bit of size; level = height of the perfect subtree |
+| checkpoints | size PK, root BLOB, note, commit_sha, created_at | read for `prev_size`; written by seal (planned) |
+| meta | key PK, value | `entity_id` pinned on first append; other keys (planned) |
+
+Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no migrations yet.
+
 ## Flows
 
 ### Write
-App -> SDK -> Worker (HMAC) -> LedgerDO.append -> SQLite + frontier (sync txn) -> receipt
+App -> SDK -> Worker (HMAC) -> LedgerDO.append -> canonical JSON -> leaf hash -> `transactionSync`: pin entity, dedupe `event_id`, seq = size, insert, frontier -> receipt (Worker and SDK legs planned)
 
 ### Seal
 Alarm -> root -> checkpoint -> sign ML-DSA-65 + Ed25519 -> JSONL + checkpoint -> `readTree` dirs on written paths -> new blobs/trees + commit -> receive-pack push (old oid = `head_sha`) -> mark sealed
@@ -98,3 +109,14 @@ App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
 | Missing base tree fails the seal | treating it as empty would drop committed files |
 | Commit timestamp fixed before push | commit SHA deterministic, so a retry can check whether HEAD already equals it |
 | Flat `checkpoints/` dir rewritten every seal | O(checkpoint count) tree bytes per push; shard by size prefix if it hurts |
+| Leaf = `leafHash(UTF-8(canonicalJson(event)))`, event only | `hash_only` apps recompute it from their own copy; seq bound by tree position; `received_at` stored, not hashed |
+| Retries dedupe on `event_id` | same content returns the receipt first issued; different content -> `event_id_conflict` |
+| `prev_size` stored per entry | retries and `getReceipt` return the receipt as first issued |
+| First write pins `entity_id` in `meta` | a misrouted event cannot join another ledger; `ctx.id.name` only confirmed in local workerd |
+| No `sealed` column; sealed iff seq < `last_sealed_size` | entries never updated, seal writes no per-entry rows |
+| Frontier rows keyed by level; append deletes lower levels, inserts one | ~2 row writes per append amortized, O(log n) worst case |
+| Frontier read from SQLite on every append, no in-memory copy | a rolled-back `transactionSync` cannot leave a stale cache |
+| Batch = one `transactionSync`; any bad event rolls back all | receipts all-or-nothing |
+| DO RPC errors thrown as `LedgerError`/`CryptoError` with `code` | own fields survive DO RPC (checked in workerd); caller maps `code` |
+| crypto-ts key types taken from global `crypto.subtle` | same source typechecks under Node types and workerd types |
+| DO tests in workerd via `@cloudflare/vitest-plugin` | real SQLite, `transactionSync`, RPC; `node:sqlite` shim would not be workerd |
