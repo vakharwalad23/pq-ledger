@@ -47,7 +47,7 @@ func cloneRepo(ctx context.Context, in cloneInput, progress io.Writer) (cloned, 
 	clone.Env = append(os.Environ(), cloneEnv(in.token)...)
 	clone.Stdout, clone.Stderr = progress, progress
 	if err := clone.Run(); err != nil {
-		return cloned{}, fail(codeGitFailed, "git clone: %w", err)
+		return cloned{}, fail(codeGitFailed, "git clone: %w (a rejected token shows as \"could not read Username\": check it is an unexpired read token for this repo)", err)
 	}
 	var head bytes.Buffer
 	revParse := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD")
@@ -60,13 +60,14 @@ func cloneRepo(ctx context.Context, in cloneInput, progress io.Writer) (cloned, 
 
 // env config keeps the token out of argv (ps) and out of the clone's .git/config
 func cloneEnv(token string) []string {
-	env := []string{"GIT_TERMINAL_PROMPT=0"}
+	// a 401 must fail, not wait: an empty GIT_ASKPASS skips every askpass program (IDE terminals set one), an empty helper drops stored credentials
+	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="}
 	if token == "" {
-		return env
+		return append(env, "GIT_CONFIG_COUNT=1")
 	}
 	return append(env,
-		"GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=http.extraHeader",
-		fmt.Sprintf("GIT_CONFIG_VALUE_0=Authorization: Bearer %s", token),
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_1=http.extraHeader",
+		fmt.Sprintf("GIT_CONFIG_VALUE_1=Authorization: Bearer %s", token),
 	)
 }

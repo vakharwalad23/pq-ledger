@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func git(t *testing.T, args ...string) string {
@@ -59,11 +64,35 @@ func TestCloneRefusesUnsafeToken(t *testing.T) {
 }
 
 func TestCloneEnv(t *testing.T) {
-	if env := cloneEnv(""); !slices.Equal(env, []string{"GIT_TERMINAL_PROMPT=0"}) {
-		t.Fatalf("env without token %v", env)
-	}
 	env := cloneEnv("secret")
-	if !slices.Contains(env, "GIT_CONFIG_VALUE_0=Authorization: Bearer secret") || !slices.Contains(env, "GIT_CONFIG_KEY_0=http.extraHeader") {
-		t.Fatalf("env %v", env)
+	for _, want := range []string{"GIT_ASKPASS=", "GIT_CONFIG_VALUE_1=Authorization: Bearer secret", "GIT_CONFIG_COUNT=2"} {
+		if !slices.Contains(env, want) {
+			t.Fatalf("env %v lacks %q", env, want)
+		}
+	}
+	if slices.ContainsFunc(cloneEnv(""), func(e string) bool { return strings.Contains(e, "Bearer") }) {
+		t.Fatalf("env without token sends a header: %v", cloneEnv(""))
+	}
+}
+
+// IDE terminals export GIT_ASKPASS; a rejected clone must fail instead of waiting on a prompt nobody sees
+func TestCloneRejectedFailsWithoutPrompt(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	askpass := filepath.Join(t.TempDir(), "askpass")
+	if err := os.WriteFile(askpass, []byte("#!/bin/sh\nsleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_ASKPASS", askpass)
+	t.Chdir(t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := cloneRepo(ctx, cloneInput{remote: server.URL + "/git/ledger/entity-a.git"}, io.Discard)
+	if errorCode(err) != codeGitFailed || time.Since(start) > 10*time.Second {
+		t.Fatalf("err %v after %s", err, time.Since(start))
 	}
 }
