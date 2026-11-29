@@ -101,11 +101,11 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Kind | compat flag |
 | Version | opt-in, no default date |
 | Used in | apps/ledger-worker |
-| Why | native ML-DSA-65 in Web Crypto, JWK `kty: AKP` |
-| How used | `crypto.subtle.importKey("jwk", ..., "ML-DSA-65")`, `sign` |
+| Why | native ML-DSA-65 and ML-DSA-44 in Web Crypto, JWK `kty: AKP` |
+| How used | `crypto.subtle.importKey("jwk", ..., "ML-DSA-65")`, `sign`; `"ML-DSA-44"` `verify` for external witness cosignatures (S14) |
 | Alternatives considered | WASM ML-DSA |
-| What breaks if changed | checkpoint signing |
-| Status | opt-in; Node-exported keygen JWKs verified to import and sign in workerd |
+| What breaks if changed | checkpoint signing; ML-DSA-44 witness cosignature checks |
+| Status | opt-in; Node-exported keygen JWKs verified to import and sign in workerd; ML-DSA-44 verify confirmed in workerd tests (Node 24 marks it experimental) |
 | Added | 2026-11-28 |
 
 ### Compat flag: nodejs_compat
@@ -288,9 +288,9 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | v1.6.5 (pinned in go/go.mod) |
 | Used in | go/crypto |
 | Why | ML-DSA-65 (FIPS 204) in Go; stdlib has only `crypto/internal/fips140/mldsa` in Go 1.26 |
-| How used | `sign/mldsa/mldsa65`: `PublicKey.UnmarshalBinary`, `Verify(pk, msg, nil, sig)`, `NewKeyFromSeed` (JWK `priv` seed), `SignTo(..., randomized=true)`; empty context, pure ML-DSA |
+| How used | `sign/mldsa/mldsa65`: `PublicKey.UnmarshalBinary`, `Verify(pk, msg, nil, sig)`, `NewKeyFromSeed` (JWK `priv` seed), `SignTo(..., randomized=true)`; empty context, pure ML-DSA; `sign/mldsa/mldsa44` `Verify` for witness cosignatures (type 0x06, S14) |
 | Alternatives considered | stdlib `crypto/mldsa` (not exposed yet), `x/mod/sumdb/note` for notes (drops duplicate signatures, loose base64) |
-| What breaks if changed | Go ML-DSA-65 sign/verify; swap to stdlib when public, keep the shared vectors green |
+| What breaks if changed | Go ML-DSA-65 sign/verify and ML-DSA-44 cosignature verify; swap to stdlib when public, keep the shared vectors green |
 | Status | GA |
 | Added | 2026-11-29 |
 
@@ -304,6 +304,58 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | How used | not imported directly |
 | Alternatives considered | none (transitive) |
 | What breaks if changed | circl build |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### github.com/transparency-dev/formats
+| Field | Value |
+|---|---|
+| Kind | library (test-only) |
+| Version | v0.1.1 (pinned in go/go.mod) |
+| Used in | go/crypto `cosignature_test.go`, go/cmd/ledger-verify `cosig_test.go` |
+| Why | reference C2SP tlog-cosignature implementation (what deployed witnesses run); no live witness has our origins, so it is the interop oracle |
+| How used | `note.NewSignerForCosignatureV1`, `GenerateMLDSAKey`, `VKeyToCosignatureV1` sign `testdata/vectors/cosignature.json` and test witnesses; `NewVerifierForCosignatureV1` re-verifies the vector |
+| Alternatives considered | spec-only vectors (a shared misreading in TS and Go would pass) |
+| What breaks if changed | `UPDATE_VECTORS=1` regeneration and the oracle checks; product code never imports it |
+| Status | v0.x |
+| Added | 2026-11-29 |
+
+### golang.org/x/mod
+| Field | Value |
+|---|---|
+| Kind | library (test-only) |
+| Version | v0.36.0 |
+| Used in | go/crypto `cosignature_test.go`, go/cmd/ledger-verify `cosig_test.go` |
+| Why | `sumdb/note` drives the formats signers and verifiers |
+| How used | `note.GenerateKey`, `note.Sign`, `note.Open`, `note.VerifierList` |
+| Alternatives considered | none (formats API takes x/mod note types) |
+| What breaks if changed | cosignature oracle tests |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### filippo.io/mldsa
+| Field | Value |
+|---|---|
+| Kind | library (indirect, test-only) |
+| Version | v0.0.0-20260215214346-43d0283efc3e |
+| Used in | go/ via transparency-dev/formats |
+| Why | formats' ML-DSA-44 cosignatures |
+| How used | not imported directly |
+| Alternatives considered | none (transitive) |
+| What breaks if changed | formats build in tests |
+| Status | pre-release |
+| Added | 2026-11-29 |
+
+### golang.org/x/crypto
+| Field | Value |
+|---|---|
+| Kind | library (indirect, test-only) |
+| Version | v0.54.0 |
+| Used in | go/ via transparency-dev/formats (`cryptobyte`) |
+| Why | formats encodes the ML-DSA-44 CosignedSubtree with cryptobyte |
+| How used | not imported directly |
+| Alternatives considered | none (transitive) |
+| What breaks if changed | formats build in tests |
 | Status | GA |
 | Added | 2026-11-29 |
 
@@ -369,3 +421,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | Artifacts | new use | binding | self-check: get, log (HEAD), readFile (`checkpoints/latest`) (S11) |
 | 2026-11-29 | wrangler | new use | 4.169.0 | `artifacts repos issue-token --scope write` for the S13 tamper demo |
 | 2026-11-29 | Artifacts | new use | git push --force | write-token force push accepted on prod (S13 tamper demo) |
+| 2026-11-29 | github.com/transparency-dev/formats | added | - -> v0.1.1 | test-only tlog-cosignature reference oracle (S14) |
+| 2026-11-29 | golang.org/x/mod | added | - -> v0.36.0 | test-only, `sumdb/note` for the formats oracle (S14) |
+| 2026-11-29 | filippo.io/mldsa | added | - -> v0.0.0-20260215214346-43d0283efc3e | indirect via formats (S14) |
+| 2026-11-29 | golang.org/x/crypto | added | - -> v0.54.0 | indirect via formats (S14) |
+| 2026-11-29 | github.com/cloudflare/circl | new use | v1.6.5 | `mldsa44` verify for witness cosignatures (S14) |
+| 2026-11-29 | webcrypto_modern_algorithms | new use | opt-in | ML-DSA-44 verify for witness cosignatures (S14) |
+| 2026-11-29 | var EXTERNAL_WITNESSES | added | - -> `""` (off) | JSON list of C2SP tlog witnesses `{ url, vkey }` (S14) |

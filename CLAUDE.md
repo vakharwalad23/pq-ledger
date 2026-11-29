@@ -68,4 +68,5 @@ cd go && go vet -tags integration ./... && go run honnef.co/go/tools/cmd/staticc
 cd go && go test -tags integration -count=1 -v -run 'TestRealRepo|TestLoad' ./cmd/ledger-verify   # live, env vars in README
 cd go && go test -tags integration -count=1 -v -run TestTamperDemo ./cmd/ledger-verify   # live tamper demo, new entity per run
 cd apps/ledger-worker && UPDATE_VECTORS=1 node --test src/core/repo-vector.test.ts   # regenerate testdata/vectors/repo.json
+cd go && UPDATE_VECTORS=1 go test -run TestCosignature ./crypto   # regenerate testdata/vectors/cosignature.json (reference-signed)
 ```

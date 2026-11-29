@@ -5,7 +5,7 @@
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
 | Ledger Worker | CF Worker | auth, validation, routing, public API | built (S08): `http/router` (v1 routes, request id, body cap, error map, request logs), `http/auth` (HMAC, admin bearer), `core/envelope`, per-entity rate limit, `/verify`, `/.well-known/ledger-keys.json`; deployed v0.2.0 at `ledger.dhruvvakharwala.dev` (version `bc96d8a2`, 2026-11-29) |
-| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail, resendWitness (S07); self-check + alerts in the alarm (S11) |
+| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail, resendWitness (S07); self-check + alerts in the alarm (S11); external witness cosign in the daily run (S14) |
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0; one seal commit per alarm seal (S06) |
 | Repo provisioning | ledger-worker `service/provision`, `adapters/artifacts-repo`, `core/repo-files` | create-or-open repo, initial commit, adopt a crash-left initial commit | built (S06) |
 | Signing keys | ledger-worker `core/signing-keys`, `adapters/secrets-keys` | load `KEYS_JSON` + private JWKs, require signers = manifest active keys | built (S06) |
@@ -16,11 +16,11 @@
 | Alerts | ledger-worker `core/alerts`, `service/alerts`, `LedgerDO.alarm`, Email Service | alert state from each alarm run; `alert_raised` / `alert_cleared` logs, email to `ALERT_EMAIL` on raise | built (S11) |
 | Token service | ledger-worker `service/tokens`, `adapters/artifacts-repo` (`artifactsRepoTokens`) | auditor read tokens: issue (default 24 h, max 7 d), list, revoke; each issue/revoke recorded in the admin ledger | built (S08) |
 | Admin ledger | LedgerDO instance `_admin` | token audit trail: `token_issued` / `token_revoked` entries, sealed to repo `entity-_admin`, witnessed at `ADMIN_WITNESS_EMAIL` | built (S08): `init` on every record, backend routes refuse the id |
-| External witness | C2SP tlog-witness | checkpoint cosignatures | (planned, deferred from S07 to S14) |
+| External witness client | ledger-worker `service/cosign`, `core/witness-protocol`, `adapters/http-witness`; crypto-ts/go `cosignature` | daily C2SP tlog-witness `add-checkpoint` per configured witness, verified Ed25519 (`0x04`) or ML-DSA-44 (`0x06`) cosignatures committed as `checkpoints/<size>.cosig` | built (S14); no operator configured yet, `EXTERNAL_WITNESSES` empty |
 | crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `dataHash` (hash_only digest), contract types `Receipt`, `InclusionProof`, `ConsistencyProof`, `InitResult` | built |
 | crypto-go | library | `go/crypto`: byte-identical Go port of crypto-ts (same vectors), ML-DSA-65 via circl, `DataHash`, contract types `Receipt`, `InclusionProofJSON`, `InitResult` | built |
 | SDKs (TS, Go) | library | app backend client: `packages/sdk-ts` (`LedgerClient`), `go/sdk` (`Client`); init, append, appendBatch, getCheckpoint (latest), getInclusionProof; HMAC signing, retries, `hash_only`; both reject 2xx bodies missing a required field | built (S09; Go field checks S10) |
-| ledger-verify | Go CLI `go/cmd/ledger-verify` | clone (git CLI), check, compare, payloads, inclusion over an `fs.FS` checkout; human or `--json` report; exit 0/1/2 | built (S10); external witness cosig check (planned, S14) |
+| ledger-verify | Go CLI `go/cmd/ledger-verify` | clone (git CLI), check, compare, payloads, inclusion over an `fs.FS` checkout; human or `--json` report; exit 0/1/2 | built (S10); `.cosig` check + `--witness` (S14) |
 | keygen | Node CLI | ML-DSA-65 + Ed25519 keys, JWK + vkey + keys.json, rotation | built |
 
 ## Layers
@@ -39,7 +39,7 @@ keys/ledger-ed25519.pub
 keys/keys.json
 entries/YYYY/MM/DD/<fromSeq>-<toSeq>.jsonl
 checkpoints/<size>
-checkpoints/<size>.cosig   (planned, S14)
+checkpoints/<size>.cosig   (external witness lines, S14)
 checkpoints/latest
 ```
 
@@ -50,7 +50,7 @@ checkpoints/latest
 | entries | seq PK, event_id UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at, prev_size | append-only; payload NULL in `hash_only`; sealed iff seq < max checkpoint size |
 | frontier | level PK, hash BLOB | one row per set bit of size; level = height of the perfect subtree |
 | checkpoints | size PK, root BLOB, note, commit_sha, created_at | size 0 written by `init`, one row per seal (`created_at` = sealedAt); max size = sealed size, read for `prev_size` |
-| meta | key PK, value | `entity_id` pinned on first append or `init`; `repo_name`, `witness_email` written by `init`; `head_sha`, `head_tree` by `init` and each seal; `pending_seal` (JSON: from_seq, to_seq, root, note, sealed_at) while a seal is in flight; `witness_due_at` (unix ms of the next daily run, set with the first witness email, advanced each run); `last_witness_size`, `last_witness_at` (unix ms) after each successful send, cleared when the witness address changes; `self_check_due_at` (unix ms, set by the first alarm, advanced each run), `self_check_faults` (comma list, absent = clean); alert state: `seal_fail_streak`, `sign_failed` (`1`), `witness_failed` (`1`), `active_alerts` (comma list); absent = zero / false / none |
+| meta | key PK, value | `entity_id` pinned on first append or `init`; `repo_name`, `witness_email` written by `init`; `head_sha`, `head_tree` by `init`, each seal and each cosign commit; `pending_seal` (JSON: from_seq, to_seq, root, note, sealed_at) while a seal is in flight; `pending_cosign` (JSON: size, at, file, witnesses) while a cosign commit is in flight; `cosigned_sizes` (JSON object: witness name -> latest size it cosigned); `witness_due_at` (unix ms of the next daily run, set with the first witness email, advanced each run); `last_witness_size`, `last_witness_at` (unix ms) after each successful send, cleared when the witness address changes; `self_check_due_at` (unix ms, set by the first alarm, advanced each run), `self_check_faults` (comma list, absent = clean); alert state: `seal_fail_streak`, `sign_failed` (`1`), `witness_failed` (`1`), `active_alerts` (comma list); absent = zero / false / none |
 
 Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no migrations yet.
 
@@ -65,13 +65,14 @@ append/appendBatch/init (repo recorded) -> alarm at now + `SEAL_INTERVAL_MS` (no
 ### Witness
 `init`/`setWitnessEmail` -> `witness_due_at` = next `WITNESS_EMAIL_HOUR`:00 in `WITNESS_TZ` (if unset) -> alarm = min(seal, seal retry, `witness_due_at`) -> `alarm()`: seal job first -> witness job: now < due ? skip : due = next day -> latest checkpoint size > `last_witness_size` (or none sent) ? plain-text email (entity, size, root, signed note, verify steps, `VERIFY_URL`) via `EMAIL` : skip -> sent: `last_witness_size`, `last_witness_at` (only if the address did not change meanwhile); failed: `witness_fail`, next try at the next daily run
 `resendWitness` -> latest checkpoint emailed now, records `last_witness_*`, errors thrown to the caller
-External cosign + `checkpoints/<size>.cosig` (planned, S14)
+External cosign (same daily run, after the email): no `EXTERNAL_WITNESSES`, no repo, `pending_seal` or `pending_cosign` ? skip -> latest checkpoint -> witnesses whose `cosigned_sizes` < its size -> per witness, in order: `cosignerFromVkey` -> `old` = cosigned size or 0 -> consistency proof `old`..size from stored leaves -> `POST <url>/add-checkpoint` -> 200: keep the line with the vkey's name + key id, `verifyNote` over checkpoint text + line, `cosign_ok` / 409 `text/x.tlog.size` (first try, size <= latest): retry from that size / else `cosign_fail` -> any new lines: read `checkpoints/<size>.cosig` at `head_sha`, merge (one line per witness, sorted) -> save `pending_cosign` (time fixed) -> push one commit (`cosign size=<n> witnesses=<...>`) -> `transactionSync`: `cosigned_sizes`, `head_sha`, `head_tree`, delete `pending_cosign` -> `cosig_pushed`; push failure -> `cosig_push_fail`, kept for the next alarm
+Every alarm first pushes a leftover `pending_cosign` (same SHA, so a landed push is recognized), then seals; alarm also at now + 60 s while one is left
 
 ### Self-check and alerts
-`alarm()`: seal -> witness -> self-check: no repo or pending seal ? skip : no `self_check_due_at` ? schedule now + `SELF_CHECK_INTERVAL_MS` : now < due ? skip : due = now + interval -> get repo -> HEAD, `checkpoints/latest` at HEAD, active verifiers, `merkleRoot(leafHashes(size))` -> faults -> `self_check_ok` / `self_check_fail` (thrown -> `check_error`) -> alerts: load meta state + outcome (seal: idle/sealed/sign_failed/push_failed, witness: idle/sent/failed, self-check faults or not run, backlog) -> `nextAlerts` -> `transactionSync` save changed keys -> raised: `alert_raised` each + one email to `ALERT_EMAIL` (fail -> `alert_email_fail`); cleared: `alert_cleared` -> reschedule = min(seal, seal retry, `witness_due_at`, `self_check_due_at`)
+`alarm()`: pending cosign -> seal -> witness (email, cosign) -> self-check: no repo, pending seal or pending cosign ? skip : no `self_check_due_at` ? schedule now + `SELF_CHECK_INTERVAL_MS` : now < due ? skip : due = now + interval -> get repo -> HEAD, `checkpoints/latest` at HEAD, active verifiers, `merkleRoot(leafHashes(size))` -> faults -> `self_check_ok` / `self_check_fail` (thrown -> `check_error`) -> alerts: load meta state + outcome (seal: idle/sealed/sign_failed/push_failed, witness: idle/sent/failed, self-check faults or not run, backlog) -> `nextAlerts` -> `transactionSync` save changed keys -> raised: `alert_raised` each + one email to `ALERT_EMAIL` (fail -> `alert_email_fail`); cleared: `alert_cleared` -> reschedule = min(seal, seal retry, cosign push retry, `witness_due_at`, `self_check_due_at`)
 
 ### Audit
-Admin -> `POST /v1/entities/:id/audit-token` (bearer) -> `entity-<id>` get (missing -> 404) -> createToken read, ttl -> `_admin`.init + append `token_issued` (fails -> token revoked, error returned) -> `{ remote, token, token_id, expires_at }` -> auditor `ledger-verify clone` (Bearer read token) -> `check` -> `compare --checkpoint <witness email>` -> intact or `first_bad_seq`
+Admin -> `POST /v1/entities/:id/audit-token` (bearer) -> `entity-<id>` get (missing -> 404) -> createToken read, ttl -> `_admin`.init + append `token_issued` (fails -> token revoked, error returned) -> `{ remote, token, token_id, expires_at }` -> auditor `ledger-verify clone` (Bearer read token) -> `check [--witness <vkey>]` -> `compare --checkpoint <witness email>` -> intact or `first_bad_seq`
 Revoke: Admin -> `DELETE .../audit-tokens/:token_id` -> revokeToken (unknown -> 404) -> `_admin` append `token_revoked`
 
 Check: keys.json (or `--keys`) -> trusted verifiers -> `.pub` = active keys -> each `checkpoints/<size>`: note verifies with an ML-DSA-65 + an Ed25519 trusted key, size = name, origin = ledger's -> `latest` = largest -> `entries/**/<from>-<to>.jsonl` sorted by range -> replay in seq order, stop at the first gap / duplicate / bad line / `event` not hashing to `leaf_hash` -> latest size = entries replayed -> one frontier pass: root at every valid checkpoint size = signed root -> findings -> intact (0) / tampered (1)
@@ -176,7 +177,7 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | `init` on a recorded ledger only updates `witness_email` | idempotent upsert; no network, no secret reads |
 | Secrets read only when a checkpoint is signed or verified | recorded-ledger `init` touches no secrets |
 | `checkpoints/latest` written from the first commit | readers never special-case an unsealed repo |
-| Witness run and self-check share the seal alarm; alarm = min(seal, seal retry, `witness_due_at`, `self_check_due_at`) | one alarm per DO; a ledger with a witness wakes once a day even when idle |
+| Witness run, cosign and self-check share the seal alarm; alarm = min(seal, seal retry, cosign push retry, `witness_due_at`, `self_check_due_at`) | one alarm per DO; a ledger with a witness wakes once a day even when idle |
 | Seal job runs before the witness job in one alarm | the email carries the newest checkpoint |
 | Witness run claimed (`witness_due_at` advanced) before the send | a failed send retries at the next daily run instead of looping the alarm; at most one daily email even across crashes |
 | Email sent only when the latest checkpoint is newer than `last_witness_size` | idle ledgers send nothing; the first run sends checkpoint 0, pinning origin + key ids at the witness |
@@ -230,7 +231,15 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | Replay stops at the first bad entry | later seqs cannot be placed in the tree; `first_bad_seq` stays exact |
 | `first_bad_seq` = lowest seq not proven intact; root mismatches reported as ranges | one root cannot name the changed leaf; the bound is the largest checkpoint signed by the held note's keys whose root the entries still match |
 | No explicit consistency proofs in `check` | every root is recomputed from one leaf sequence, so consecutive checkpoints are consistent by construction; explicit proofs would cost O(n * checkpoints) |
-| ledger-verify flags unknown files under `entries/` and `checkpoints/` | the ledger writes a fixed layout; `.cosig` stays unexpected until S14 defines it |
+| ledger-verify flags unknown files under `entries/` and `checkpoints/` | the ledger writes a fixed layout; `<size>.cosig` is accepted only next to `checkpoints/<size>` |
+| External witness cosign runs in the daily witness slot, after the email | one schedule; at most one cosign commit per entity per day; the witness sees the checkpoint the inbox got |
+| Each entity is its own tlog origin at the witness | per-entity isolation as everywhere else; ceiling: an operator must register every entity origin + our Ed25519 key |
+| Cosignatures verified before they are stored; only the configured key's line kept | the repo never holds unverified bytes; other lines in a reply are ignored as C2SP requires |
+| `.cosig` lives in its own commit, saved as `pending_cosign` before the push | a lost reply would leave `head_sha` stale and block every seal; a fixed commit time rebuilds the same SHA so the retry recognizes it |
+| Witness size tracked in `cosigned_sizes`, 409 corrects it with one retry | idle ledgers send no request; lost state heals from the size the witness reports |
+| Ed25519 (`0x04`) and ML-DSA-44 (`0x06`) cosignatures | `0x04` is what deployed witnesses sign today; C2SP says new witnesses SHOULD use ML-DSA-44, which keeps the third-party copy post-quantum too |
+| Cosignature vector signed by transparency-dev/formats (test-only) | no live witness has our origins; the reference implementation is the interop check |
+| `--witness` cosig check: pinned witness lines must verify, >= 1 cosig per pinned witness | a forger who re-signs checkpoints with their own key (passes `check`) cannot fix the witness lines; deleting them leaves `missing_cosig`; cosigs older than the forgery still verify, so coverage up to the forged range shows in `cosigned` |
 | Held checkpoint found in text: checkpoint lines, blank line, em-dash lines (CRLF normalized) | witness emails can be saved as text without editing; raw MIME (`.eml` quoted-printable) not decoded |
 | `clone` shells out to the git CLI | auditors have git; go-git would add a large dependency tree for one call |
 | Clone token passed via `GIT_CONFIG_*` env, `GIT_ASKPASS` and `credential.helper` cleared | token stays out of argv and `.git/config`; IDE terminals export `GIT_ASKPASS`, which made a 401 hang instead of fail (found on prod 2026-11-29) |
