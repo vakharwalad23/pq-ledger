@@ -10,23 +10,19 @@ import { checkEntityId, checkWitnessEmail, repoName } from "../core/entity.ts";
 import { LedgerError } from "../core/errors.ts";
 import type { GitIdentity, GitOid } from "../core/git-objects.ts";
 import { buildCommit } from "../core/git-tree.ts";
-import {
-  MAIN_REF,
-  checkpointPath,
-  initialRepoFiles,
-} from "../core/repo-files.ts";
+import { checkpointPath, initialRepoFiles } from "../core/repo-files.ts";
 import type { SigningKeys } from "../core/signing-keys.ts";
+import { type PushDeps, type PushLog, pushCommit } from "./git-push.ts";
 import { type LedgerStore, checkEntity, pinEntity } from "./ledger.ts";
 import type { GitHead, LedgerRepo, RepoHost } from "./repo.ts";
 
-export interface ProvisionDeps {
+export interface ProvisionDeps extends PushDeps {
   readonly store: LedgerStore;
   readonly host: RepoHost;
   // called only when a checkpoint must be signed or verified, so secrets are read per use
   readonly loadKeys: () => Promise<SigningKeys>;
   readonly originPrefix: string;
   readonly author: GitIdentity;
-  readonly now: () => number;
 }
 
 export interface InitResult {
@@ -53,6 +49,7 @@ export async function provisionLedger(
   deps: ProvisionDeps,
   entityIdInput: string,
   witnessEmailInput: string,
+  log: PushLog,
 ): Promise<ProvisionResult> {
   const entityId = checkEntityId(entityIdInput);
   const witnessEmail = checkWitnessEmail(witnessEmailInput);
@@ -70,7 +67,7 @@ export async function provisionLedger(
   const keys = await deps.loadKeys();
   const initial =
     head === null
-      ? await pushInitialCommit(deps, repo, keys, entityId, origin)
+      ? await pushInitialCommit(deps, repo, keys, { entityId, origin }, log)
       : await adoptInitialCommit(repo, keys, head, origin, deps.now());
 
   return store.transaction(() => {
@@ -111,8 +108,8 @@ async function pushInitialCommit(
   deps: ProvisionDeps,
   repo: LedgerRepo,
   keys: SigningKeys,
-  entityId: string,
-  origin: string,
+  { entityId, origin }: { readonly entityId: string; readonly origin: string },
+  log: PushLog,
 ): Promise<InitialCommit> {
   const note = await signNote(
     encodeCheckpoint({ origin, size: 0, root: EMPTY_ROOT, extensions: [] }),
@@ -133,16 +130,7 @@ async function pushInitialCommit(
     at: createdAt,
     message: `init ${entityId} size=0 root=${toBase64(EMPTY_ROOT)}`,
   });
-  const status = await repo.push(
-    { ref: MAIN_REF, oldOid: null, newOid: built.commit },
-    built.objects,
-  );
-  if (!status.ok) {
-    throw new LedgerError(
-      "git_push_rejected",
-      `initial push rejected: ${status.reason}`,
-    );
-  }
+  await pushCommit(repo, null, built, deps, log);
   return { commit: built.commit, tree: built.tree, note, createdAt };
 }
 

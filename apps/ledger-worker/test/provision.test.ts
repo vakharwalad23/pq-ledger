@@ -14,6 +14,7 @@ import { LEDGER_BOT_NAME, MAIN_REF } from "../src/core/repo-files.ts";
 import { parseSigningKeys } from "../src/core/signing-keys.ts";
 import { testKeys } from "../src/core/test-keys.ts";
 import type { LedgerDO } from "../src/ledger-do.ts";
+import type { PushLog } from "../src/service/git-push.ts";
 import { provisionLedger } from "../src/service/provision.ts";
 
 const REQUEST_ID = "test-request";
@@ -22,6 +23,7 @@ const AUTHOR = { name: LEDGER_BOT_NAME, email: "ledger@example.com" };
 const WITNESS = "witness@example.com";
 const NOW = Date.UTC(2026, 10, 29);
 const keys = testKeys(signedNoteVectors.jwk);
+const noLog: PushLog = () => undefined;
 const loadKeys = () =>
   parseSigningKeys(keys.keyName, keys.manifestJson, keys.privateJwks);
 
@@ -62,9 +64,11 @@ function provisionIn(stub: Stub, entityId: string, witnessEmail = WITNESS) {
         originPrefix: ORIGIN_PREFIX,
         author: AUTHOR,
         now: () => NOW,
+        sleep: () => Promise.resolve(),
       },
       entityId,
       witnessEmail,
+      noLog,
     ),
   );
 }

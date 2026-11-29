@@ -20,6 +20,7 @@ import {
   readInclusionProof,
   readReceipt,
 } from "./service/ledger.ts";
+import type { PushLog } from "./service/git-push.ts";
 import {
   type InitResult,
   type ProvisionDeps,
@@ -27,6 +28,7 @@ import {
 } from "./service/provision.ts";
 
 const COMPONENT = "do";
+const GIT_COMPONENT = "git";
 
 export class LedgerDO extends DurableObject<Env> {
   readonly #store: LedgerStore;
@@ -48,6 +50,7 @@ export class LedgerDO extends DurableObject<Env> {
       originPrefix: env.ORIGIN_PREFIX,
       author: { name: LEDGER_BOT_NAME, email: env.GIT_AUTHOR_EMAIL },
       now,
+      sleep: (ms) => scheduler.wait(ms),
     };
     void ctx.blockConcurrencyWhile(() => {
       createSchema(ctx.storage.sql);
@@ -65,6 +68,7 @@ export class LedgerDO extends DurableObject<Env> {
       this.#provisionDeps,
       entityId,
       witnessEmail,
+      gitLog(requestId, entityId),
     );
     log("info", "init", {
       component: COMPONENT,
@@ -154,4 +158,15 @@ export class LedgerDO extends DurableObject<Env> {
     });
     return proof;
   }
+}
+
+function gitLog(requestId: string, entityId: string): PushLog {
+  return (level, event, fields) => {
+    log(level, event, {
+      component: GIT_COMPONENT,
+      request_id: requestId,
+      entity_id: entityId,
+      ...fields,
+    });
+  };
 }
