@@ -6,7 +6,8 @@
 |---|---|---|---|
 | Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: deployed at `ledger.dhruvvakharwala.dev`, all paths 404 |
 | LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | scaffold: empty class + migration |
-| Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | (planned) |
+| Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | (planned); push proven in prod (S03 spike) |
+| git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git` | git objects, tree rewrite on written paths, pack, receive-pack push, report-status | built, not wired (seal wiring S06) |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned) |
 | crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `Receipt` type | built |
@@ -41,7 +42,7 @@ checkpoints/latest
 App -> SDK -> Worker (HMAC) -> LedgerDO.append -> SQLite + frontier (sync txn) -> receipt
 
 ### Seal
-Alarm -> root -> checkpoint -> sign ML-DSA-65 + Ed25519 -> JSONL + checkpoint -> git push -> mark sealed
+Alarm -> root -> checkpoint -> sign ML-DSA-65 + Ed25519 -> JSONL + checkpoint -> `readTree` dirs on written paths -> new blobs/trees + commit -> receive-pack push (old oid = `head_sha`) -> mark sealed
 
 ### Witness
 Daily alarm -> email latest checkpoint -> optional external cosign -> store cosig
@@ -83,3 +84,10 @@ App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
 | Sizes and seq are JS numbers, safe-integer checked | 2^53 cap per entity; bigint only if ever needed |
 | JCS key order = UTF-16 code units | RFC 8785; Go port must not sort by UTF-8 bytes |
 | Artifacts jurisdiction not set | no jurisdiction option in Artifacts docs (2026-11-28) |
+| Raw smart-HTTP receive-pack, not isomorphic-git | zero deps, no fs, no fetch; isomorphic-git needs parent objects locally and walks the full tree; worker + crypto-ts + git bundle ~23 KiB |
+| Push only objects on written paths, non-thin pack (no deltas) | ~9 objects / ~4 KB per seal; cost tracks path depth, not repo size |
+| Base trees via binding `readTree`, DO keeps head commit + tree | no git fetch; only directories on written paths are read |
+| Ref update old oid = stored head, never force | server compare-and-swap: moved head -> `ng refs/heads/main <reason>` (prod `stale ref`, git `incorrect old value provided`); match on `ng`, never the reason; fast-forward only |
+| Missing base tree fails the seal | treating it as empty would drop committed files |
+| Commit timestamp fixed before push | commit SHA deterministic, so a retry can check whether HEAD already equals it |
+| Flat `checkpoints/` dir rewritten every seal | O(checkpoint count) tree bytes per push; shard by size prefix if it hurts |

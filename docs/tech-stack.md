@@ -37,10 +37,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
 | Used in | apps/ledger-worker, go/cmd/ledger-verify (planned) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
-| How used | binding `ARTIFACTS`: create/get/createToken; writes via git push (planned) |
+| How used | binding `ARTIFACTS`: create/get/createToken/readTree/log/readFile; writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29 |
 | Added | 2026-11-28 |
 
 ### Email Service
@@ -88,7 +88,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Kind | compat flag |
 | Version | - |
 | Used in | apps/ledger-worker (and packages/crypto-ts when bundled into it) |
-| Why | sync `node:crypto` `createHash` for crypto-ts Merkle hashing inside `transactionSync`; Node APIs (Buffer etc.) for isomorphic-git (planned) |
+| Why | sync `node:crypto` `createHash` for crypto-ts Merkle hashing inside `transactionSync`; git push module: `createHash("sha1")`, `node:zlib` `deflateSync`, `node:buffer` |
 | How used | enabled in wrangler.jsonc |
 | Alternatives considered | Web Crypto `digest` (async, cannot run in `transactionSync`) |
 | What breaks if changed | crypto-ts hashing in the Worker; git push module |
@@ -136,6 +136,19 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Status | GA |
 | Added | 2026-11-28 |
 
+### git (CLI)
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | >= 2.32, dev on 2.53.0 |
+| Used in | apps/ledger-worker tests, Artifacts local simulator |
+| Why | real git as oracle for objects, pack and receive-pack |
+| How used | `mktree`, `hash-object`, `receive-pack --stateless-rpc`, `fsck --strict` in temp bare repos |
+| Alternatives considered | fixed byte vectors only (would not catch protocol drift) |
+| What breaks if changed | worker tests fail without git on PATH |
+| Status | GA |
+| Added | 2026-11-28 |
+
 ### TypeScript
 | Field | Value |
 |---|---|
@@ -180,7 +193,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | library |
 | Version | 24.19.4 |
-| Used in | packages/crypto-ts, tools/keygen |
+| Used in | packages/crypto-ts, tools/keygen, apps/ledger-worker (alongside generated workers types) |
 | Why | Node + Web Crypto types matching Node 24 |
 | How used | `"types": ["node"]` |
 | Alternatives considered | none |
@@ -190,7 +203,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 
 ## Libraries
 
-(planned: isomorphic-git, zod, Go ML-DSA, Go slog, vitest-pool-workers)
+(planned: zod, Go ML-DSA, Go slog, vitest-pool-workers)
 
 ## Change log
 
@@ -211,3 +224,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-28 | prettier | added | - -> 3.10.1 | format |
 | 2026-11-28 | @types/node | added | - -> 24.19.4 | Node types |
 | 2026-11-28 | nodejs_compat | new use | on | crypto-ts sync SHA-256 via `node:crypto` |
+| 2026-11-28 | isomorphic-git | dropped (planned) | - | raw receive-pack, zero deps (S03) |
+| 2026-11-28 | nodejs_compat | new use | on | git push: sha1, `node:zlib` deflate |
+| 2026-11-28 | @types/node | new use | 24.19.4 | ledger-worker `types: ["node"]` |
+| 2026-11-28 | git (CLI) | added | - -> >=2.32 | worker test oracle |
