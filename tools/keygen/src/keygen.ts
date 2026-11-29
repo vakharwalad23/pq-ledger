@@ -1,5 +1,6 @@
 import type { webcrypto } from "node:crypto";
 import {
+  KEY_FILE_STEMS,
   type KeyEntry,
   type KeysManifest,
   MANIFEST_VERSION,
@@ -22,11 +23,6 @@ export class KeygenError extends Error {
     this.code = code;
   }
 }
-
-const KEY_FILES = {
-  "ML-DSA-65": "mldsa65",
-  Ed25519: "ed25519",
-} as const satisfies Record<SignatureAlgorithm, string>;
 
 interface KeyChange {
   readonly alg: SignatureAlgorithm;
@@ -69,7 +65,7 @@ export async function generateKeys(
         created_at: now.toISOString(),
         valid_from: validFrom.toISOString(),
       };
-      return { entry, file: KEY_FILES[alg], privateJwk };
+      return { entry, file: KEY_FILE_STEMS[alg], privateJwk };
     }),
   );
 }

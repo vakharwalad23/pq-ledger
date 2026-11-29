@@ -2,6 +2,12 @@ import { SIGNATURE_ALGORITHMS, type SignatureAlgorithm } from "./keyid.ts";
 
 export const MANIFEST_VERSION = 1;
 
+// file stems shared by keygen output and entity repos: private-<stem>.jwk, keys/ledger-<stem>.pub
+export const KEY_FILE_STEMS = {
+  "ML-DSA-65": "mldsa65",
+  Ed25519: "ed25519",
+} as const satisfies Record<SignatureAlgorithm, string>;
+
 export interface KeyEntry {
   readonly name: string;
   readonly alg: SignatureAlgorithm;
@@ -32,6 +38,10 @@ export function activeKey(
   alg: SignatureAlgorithm,
 ): KeyEntry | undefined {
   return manifest.keys.findLast((k) => k.alg === alg);
+}
+
+export function vkeyFileName(alg: SignatureAlgorithm): string {
+  return `ledger-${KEY_FILE_STEMS[alg]}.pub`;
 }
 
 function isKeyEntry(value: unknown): value is KeyEntry {

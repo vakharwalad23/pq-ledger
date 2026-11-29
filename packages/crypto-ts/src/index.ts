@@ -22,11 +22,13 @@ export {
   verifierKey,
 } from "./keyid.ts";
 export {
+  KEY_FILE_STEMS,
   type KeyEntry,
   type KeysManifest,
   MANIFEST_VERSION,
   activeKey,
   isKeysManifest,
+  vkeyFileName,
 } from "./keys-manifest.ts";
 export {
   EMPTY_FRONTIER,
