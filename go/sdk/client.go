@@ -104,7 +104,7 @@ func New(cfg Config) (*Client, error) {
 // Init is idempotent: a second call updates the witness email.
 func (c *Client) Init(ctx context.Context, entityID, witnessEmail string) (crypto.InitResult, error) {
 	var out crypto.InitResult
-	err := c.doJSON(ctx, http.MethodPost, entityPath(entityID)+"/init", map[string]string{"witness_email": witnessEmail}, &out)
+	err := c.doJSON(ctx, http.MethodPost, entityPath(entityID)+"/init", map[string]string{"witness_email": witnessEmail}, &out, requireFields(initResultFields()))
 	return out, err
 }
 
@@ -114,7 +114,7 @@ func (c *Client) Append(ctx context.Context, entityID string, event Event) (cryp
 	if err != nil {
 		return out, err
 	}
-	err = c.doJSON(ctx, http.MethodPost, entityPath(entityID)+"/events", env, &out)
+	err = c.doJSON(ctx, http.MethodPost, entityPath(entityID)+"/events", env, &out, requireFields(receiptFields()))
 	return out, err
 }
 
@@ -131,7 +131,7 @@ func (c *Client) AppendBatch(ctx context.Context, entityID string, events []Even
 	var out struct {
 		Receipts []crypto.Receipt `json:"receipts"`
 	}
-	err := c.doJSON(ctx, http.MethodPost, entityPath(entityID)+"/events:batch", map[string][]Event{"events": envs}, &out)
+	err := c.doJSON(ctx, http.MethodPost, entityPath(entityID)+"/events:batch", map[string][]Event{"events": envs}, &out, requireReceipts)
 	return out.Receipts, err
 }
 
@@ -144,7 +144,7 @@ func (c *Client) GetCheckpoint(ctx context.Context, entityID string) (string, er
 func (c *Client) GetInclusionProof(ctx context.Context, entityID string, seq, size uint64) (crypto.InclusionProofJSON, error) {
 	var out crypto.InclusionProofJSON
 	query := url.Values{"seq": {strconv.FormatUint(seq, 10)}, "size": {strconv.FormatUint(size, 10)}}
-	err := c.doJSON(ctx, http.MethodGet, entityPath(entityID)+"/proof/inclusion?"+query.Encode(), nil, &out)
+	err := c.doJSON(ctx, http.MethodGet, entityPath(entityID)+"/proof/inclusion?"+query.Encode(), nil, &out, requireFields(inclusionProofFields()))
 	return out, err
 }
 
@@ -167,7 +167,8 @@ func (c *Client) envelope(entityID string, e Event) (Event, error) {
 	return e, nil
 }
 
-func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
+// missing names the first required field the body lacks, or returns ""
+func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, missing func([]byte) string) error {
 	requestID := rand.Text()
 	body, err := c.do(ctx, method, path, in, requestID)
 	if err != nil {
@@ -175,6 +176,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return &APIError{Code: CodeUnexpectedResponse, Message: "decode response: " + err.Error(), Status: http.StatusOK, RequestID: requestID, Err: err}
+	}
+	if field := missing(body); field != "" {
+		return &APIError{Code: CodeUnexpectedResponse, Message: "response has no " + field, Status: http.StatusOK, RequestID: requestID}
 	}
 	return nil
 }
