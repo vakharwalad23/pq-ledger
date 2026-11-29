@@ -1,0 +1,100 @@
+{
+  "description": "SDK vectors. request_sig: X-Ledger-Sig = lowercase hex HMAC-SHA256(secret, ts + LF + method + LF + target + LF + body), body as UTF-8. data_hash: hash_only data digest = std base64 SHA-256(UTF-8(canonicalJson(input))), input is JSON text.",
+  "request_sig": [
+    {
+      "name": "get with query, empty body",
+      "ts": "1764400000",
+      "method": "GET",
+      "target": "/v1/entities/e1/proof/inclusion?seq=3&size=8",
+      "body": "",
+      "secret": "test-hmac-secret",
+      "sig": "8fccbb54bbed0ad905fcdcf280dd1d7e21612bc3a0a71f592e4fca708623703e"
+    },
+    {
+      "name": "get checkpoint, empty body",
+      "ts": "1764400001",
+      "method": "GET",
+      "target": "/v1/entities/e1/checkpoint",
+      "body": "",
+      "secret": "test-hmac-secret",
+      "sig": "6385ec34ccbafc6cde328fabb95ee88e07ccca6403086d44264733e2cbc466c6"
+    },
+    {
+      "name": "post event json body",
+      "ts": "1764400002",
+      "method": "POST",
+      "target": "/v1/entities/e1/events",
+      "body": "{\"event_id\":\"ev-1\",\"type\":\"login\",\"entity_id\":\"e1\",\"ts\":1764400002000,\"actor\":\"u1\"}",
+      "secret": "test-hmac-secret",
+      "sig": "fe0d407158c06aa98569cb7d949aa9eeace5d78cba53c9c9db62e93319edc184"
+    },
+    {
+      "name": "post batch path with colon",
+      "ts": "1764400003",
+      "method": "POST",
+      "target": "/v1/entities/acct.42/events:batch",
+      "body": "{\"events\":[{\"event_id\":\"a\",\"type\":\"t\",\"entity_id\":\"acct.42\",\"ts\":1}]}",
+      "secret": "test-hmac-secret",
+      "sig": "e637ea0842d140f0aaf4ecbfdcc23b6cfe468868c2206a0ed6623ec2fffd59e8"
+    },
+    {
+      "name": "put witness",
+      "ts": "1764400004",
+      "method": "PUT",
+      "target": "/v1/entities/e1/witness",
+      "body": "{\"email\":\"w@example.com\"}",
+      "secret": "test-hmac-secret",
+      "sig": "973be3a3b4c74145006e1d9fb4e9e42f9a67a6b4bdb5ead6deae9aaf65d9870d"
+    }
+  ],
+  "data_hash": [
+    {
+      "name": "object keys sorted",
+      "input": "{\"b\":2,\"a\":1}",
+      "canonical": "{\"a\":1,\"b\":2}",
+      "hash": "QyWM/3g/5wNtikMDP4MK38YOwDc4JHNUisdCuIgpJ3c="
+    },
+    {
+      "name": "nested object and array",
+      "input": "{\"amount\":{\"value\":1999,\"currency\":\"USD\"},\"tags\":[\"x\",\"y\"],\"ok\":true,\"note\":null}",
+      "canonical": "{\"amount\":{\"currency\":\"USD\",\"value\":1999},\"note\":null,\"ok\":true,\"tags\":[\"x\",\"y\"]}",
+      "hash": "FkHY9jwvjufAhnAOeqvcUSvzPtUIW8XKHM09EJyksCo="
+    },
+    {
+      "name": "numbers normalized",
+      "input": "[1.0,1e2,-0,0.5,1E-7]",
+      "canonical": "[1,100,0,0.5,1e-7]",
+      "hash": "wHICp7na0WTPflg7bfYYMQ+K/8HaRcedzUpH3DskPiM="
+    },
+    {
+      "name": "whitespace ignored",
+      "input": " { \"k\" : [ 1 , 2 ] } ",
+      "canonical": "{\"k\":[1,2]}",
+      "hash": "+RfEaerS3el0DcX1hrNsYOK+Fs+pwl75DYX53ColxvU="
+    },
+    {
+      "name": "unicode escape",
+      "input": "{\"name\":\"\\u20ac\\u00f6\"}",
+      "canonical": "{\"name\":\"\u20ac\u00f6\"}",
+      "hash": "GRkmnvFPXD1ZR37pZmlMVg7hFCTZVie8XYwqP76aFt4="
+    },
+    {
+      "name": "string",
+      "input": "\"order 77 created\"",
+      "canonical": "\"order 77 created\"",
+      "hash": "Y0v9s1KXVWVKCqEUHTiKy08XcEIn3DbULUiWpS7qNvw="
+    },
+    {
+      "name": "null",
+      "input": "null",
+      "canonical": "null",
+      "hash": "dCNOmK/nSY+12vHzasLXiswzlGT5UHA7jAGYkvmCuQs="
+    },
+    {
+      "name": "empty object",
+      "input": "{}",
+      "canonical": "{}",
+      "hash": "RBNvo1WzZ4oRRq0W9+hknpT7T8If536DEMBg9hyq/4o="
+    }
+  ]
+}
