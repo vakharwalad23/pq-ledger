@@ -41,8 +41,12 @@ export function selfCheckDueAt(store: LedgerStore): number | null {
 // claimed before running like the witness job; an unscheduled ledger is only scheduled, so a fresh init is not checked at once
 export function claimSelfCheck(deps: SelfCheckDeps): boolean {
   const { store } = deps;
-  // a pending seal may have landed without being recorded, so HEAD would look moved
-  if (store.meta("head_sha") === null || store.meta("pending_seal") !== null) {
+  // a pending seal or cosign may have landed without being recorded, so HEAD would look moved
+  if (
+    store.meta("head_sha") === null ||
+    store.meta("pending_seal") !== null ||
+    store.meta("pending_cosign") !== null
+  ) {
     return false;
   }
   const now = deps.now();

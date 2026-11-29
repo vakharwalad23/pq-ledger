@@ -8,6 +8,7 @@ import { readStatus } from "../src/service/ledger.ts";
 import {
   type SendWitnessEmail,
   type WitnessDeps,
+  checkpointToEmail,
   claimWitnessRun,
   sendCheckpoint,
   updateWitnessEmail,
@@ -73,11 +74,12 @@ describe("witness job", () => {
     withWitness(async ({ deps, sent, setNow }) => {
       const { store } = deps;
       expect(witnessDueAt(store)).toBe(FIRST_RUN);
-      expect(claimWitnessRun(deps)).toBeNull();
+      expect(claimWitnessRun(deps)).toBe(false);
 
       setNow(FIRST_RUN);
-      const checkpoint = claimWitnessRun(deps);
-      if (checkpoint === null) throw new Error("run not claimed");
+      expect(claimWitnessRun(deps)).toBe(true);
+      const checkpoint = checkpointToEmail(store);
+      if (checkpoint === null) throw new Error("nothing to email");
       expect(checkpoint.size).toBe(0);
       expect(witnessDueAt(store)).toBe(
         nextWitnessAt(FIRST_RUN, WITNESS_SCHEDULE),
@@ -100,7 +102,8 @@ describe("witness job", () => {
 
       const nextRun = nextWitnessAt(FIRST_RUN, WITNESS_SCHEDULE);
       setNow(nextRun);
-      expect(claimWitnessRun(deps)).toBeNull();
+      expect(claimWitnessRun(deps)).toBe(true);
+      expect(checkpointToEmail(store)).toBeNull();
       expect(witnessDueAt(store)).toBe(
         nextWitnessAt(nextRun, WITNESS_SCHEDULE),
       );
@@ -109,8 +112,9 @@ describe("witness job", () => {
   it("a failed send keeps the witness history and waits for the next run", () =>
     withWitness(async ({ deps, setNow }) => {
       setNow(FIRST_RUN);
-      const checkpoint = claimWitnessRun(deps);
-      if (checkpoint === null) throw new Error("run not claimed");
+      expect(claimWitnessRun(deps)).toBe(true);
+      const checkpoint = checkpointToEmail(deps.store);
+      if (checkpoint === null) throw new Error("nothing to email");
       await expect(sendCheckpoint(deps, checkpoint)).rejects.toMatchObject({
         code: "email_send_failed",
       });
@@ -123,8 +127,9 @@ describe("witness job", () => {
   it("a new witness address restarts the history, the same address keeps it", () =>
     withWitness(async ({ deps, setNow }) => {
       setNow(FIRST_RUN);
-      const checkpoint = claimWitnessRun(deps);
-      if (checkpoint === null) throw new Error("run not claimed");
+      expect(claimWitnessRun(deps)).toBe(true);
+      const checkpoint = checkpointToEmail(deps.store);
+      if (checkpoint === null) throw new Error("nothing to email");
       await sendCheckpoint(deps, checkpoint);
 
       expect(updateWitnessEmail(deps, WITNESS)).toBe(false);
@@ -139,7 +144,8 @@ describe("witness job", () => {
       );
 
       setNow(nextWitnessAt(FIRST_RUN, WITNESS_SCHEDULE));
-      expect(claimWitnessRun(deps)?.size).toBe(0);
+      expect(claimWitnessRun(deps)).toBe(true);
+      expect(checkpointToEmail(deps.store)?.size).toBe(0);
     }));
 });
 

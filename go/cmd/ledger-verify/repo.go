@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ const (
 	keysPath         = "keys/keys.json"
 	checkpointsDir   = "checkpoints"
 	latestName       = "latest"
+	cosigSuffix      = ".cosig"
 	entriesDir       = "entries"
 	entryPathPattern = `^entries/[0-9]{4}/[0-9]{2}/[0-9]{2}/(0|[1-9][0-9]*)-(0|[1-9][0-9]*)\.jsonl$`
 	manifestVersion  = 1
@@ -61,7 +63,11 @@ type entryLine struct {
 type repoState struct {
 	origin      string
 	keys        []crypto.NoteVerifier
+	witnesses   []crypto.NoteVerifier
 	checkpoints []repoCheckpoint
+	// checkpoints/<size>.cosig paths by size
+	cosigPaths map[uint64]string
+	cosigned   []witnessCosig
 	// leaf hashes of the entries the replay accepted, in seq order
 	leaves   []crypto.Hash
 	findings []finding
@@ -79,8 +85,8 @@ func pubFile(alg string) string {
 	return "keys/ledger-ed25519.pub"
 }
 
-// checkRepo trusts pinned keys when given, else every key in the repo's keys.json
-func checkRepo(fsys fs.FS, pinned []crypto.NoteVerifier) (*repoState, error) {
+// checkRepo trusts pinned keys when given, else every key in the repo's keys.json; .cosig lines from witnesses must verify
+func checkRepo(fsys fs.FS, pinned, witnesses []crypto.NoteVerifier) (*repoState, error) {
 	data, err := fs.ReadFile(fsys, keysPath)
 	if err != nil {
 		return nil, fail(codeInvalidKeys, "not a ledger repo: %w", err)
@@ -89,12 +95,15 @@ func checkRepo(fsys fs.FS, pinned []crypto.NoteVerifier) (*repoState, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &repoState{keys: repoKeys}
+	s := &repoState{keys: repoKeys, witnesses: witnesses, cosigPaths: map[uint64]string{}}
 	if pinned != nil {
 		s.keys = pinned
 	}
 	s.checkPubFiles(fsys, manifest)
 	if err := s.loadCheckpoints(fsys); err != nil {
+		return nil, err
+	}
+	if err := s.checkCosigs(fsys); err != nil {
 		return nil, err
 	}
 	files, err := s.listEntryFiles(fsys)
@@ -165,6 +174,12 @@ func (s *repoState) loadCheckpoints(fsys fs.FS) error {
 	var latest *string
 	for _, d := range dir {
 		path := checkpointsDir + "/" + d.Name()
+		if stem, ok := strings.CutSuffix(d.Name(), cosigSuffix); ok && d.Type().IsRegular() {
+			if size, isSize := parseSize(stem); isSize {
+				s.cosigPaths[size] = path
+				continue
+			}
+		}
 		size, isSize := parseSize(d.Name())
 		if !d.Type().IsRegular() || (!isSize && d.Name() != latestName) {
 			s.add(fileFinding(codeUnexpectedFile, path, "not written by the ledger"))
@@ -212,6 +227,50 @@ func (s *repoState) verifyRepoCheckpoint(c *repoCheckpoint) {
 		s.origin = cp.Origin
 		c.root, c.valid = cp.Root, true
 	}
+}
+
+// a .cosig that does not verify over its checkpoint is reported on that checkpoint's range
+func (s *repoState) checkCosigs(fsys fs.FS) error {
+	latest := make([]*uint64, len(s.witnesses))
+	for _, c := range s.checkpoints {
+		path, ok := s.cosigPaths[c.size]
+		if !ok {
+			continue
+		}
+		delete(s.cosigPaths, c.size)
+		data, err := fs.ReadFile(fsys, path)
+		if err != nil {
+			return fail(codeReadFailed, "read %s: %w", path, err)
+		}
+		signed, err := crypto.VerifyCosignatures(noteText(c.note), string(data), s.witnesses)
+		if err != nil {
+			c.path = path
+			s.add(checkpointFinding(codeBadCosig, c, err.Error()))
+			continue
+		}
+		for i, w := range s.witnesses {
+			if slices.ContainsFunc(signed, func(v crypto.NoteVerifier) bool { return v.Name == w.Name && v.KeyID == w.KeyID }) {
+				latest[i] = &c.size
+			}
+		}
+	}
+	orphans := slices.Sorted(maps.Values(s.cosigPaths))
+	for _, path := range orphans {
+		s.add(fileFinding(codeUnexpectedFile, path, "cosignatures for a checkpoint not in the repo"))
+	}
+	for i, w := range s.witnesses {
+		if latest[i] == nil {
+			s.add(fileFinding(codeMissingCosig, checkpointsDir, "no cosignature from witness "+w.Name))
+			continue
+		}
+		s.cosigned = append(s.cosigned, witnessCosig{Witness: w.Name, Size: *latest[i]})
+	}
+	return nil
+}
+
+// signed-note text: everything up to and including the newline before the blank line
+func noteText(note string) string {
+	return note[:strings.LastIndex(note, "\n\n")+1]
 }
 
 // checkpoint 0 covers no entries, so its findings carry no seq

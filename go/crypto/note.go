@@ -79,13 +79,7 @@ func SignerFromJWK(name string, jwk []byte) (NoteSigner, error) {
 }
 
 func VerifierFromVkey(vkey string) (NoteVerifier, error) {
-	// base64 may itself contain '+', so only the first two separate fields
-	name, rest, _ := strings.Cut(vkey, "+")
-	idHex, encoded, _ := strings.Cut(rest, "+")
-	if !isValidKeyName(name) {
-		return NoteVerifier{}, errorf(ErrInvalidKey, "invalid key name %q", name)
-	}
-	typed, err := decodeBase64(encoded)
+	name, idHex, typed, err := parseVkey(vkey)
 	if err != nil {
 		return NoteVerifier{}, err
 	}
@@ -103,6 +97,17 @@ func VerifierFromVkey(vkey string) (NoteVerifier, error) {
 		return NoteVerifier{}, err
 	}
 	return NoteVerifier{Name: name, KeyID: id, Algorithm: alg.name, verify: verify}, nil
+}
+
+func parseVkey(vkey string) (name, idHex string, typed []byte, err error) {
+	// base64 may itself contain '+', so only the first two separate fields
+	name, rest, _ := strings.Cut(vkey, "+")
+	idHex, encoded, _ := strings.Cut(rest, "+")
+	if !isValidKeyName(name) {
+		return "", "", nil, errorf(ErrInvalidKey, "invalid key name %q", name)
+	}
+	typed, err = decodeBase64(encoded)
+	return name, idHex, typed, err
 }
 
 func SignNote(text string, signers []NoteSigner) (string, error) {
@@ -130,6 +135,15 @@ func SignNote(text string, signers []NoteSigner) (string, error) {
 
 // C2SP / x/mod semantics: unknown keys are skipped, a bad signature from a known key rejects the note
 func VerifyNote(note string, verifiers []NoteVerifier) (VerifiedNote, error) {
+	v, err := verifyKnownSignatures(note, verifiers)
+	if err == nil && len(v.Verified) == 0 {
+		return VerifiedNote{}, errorf(ErrInvalidSignature, "no signature from a known key")
+	}
+	return v, err
+}
+
+// like VerifyNote, but a note with no known signature verifies with none
+func verifyKnownSignatures(note string, verifiers []NoteVerifier) (VerifiedNote, error) {
 	split := strings.LastIndex(note, signatureSeparator)
 	if split < 0 {
 		return VerifiedNote{}, errorf(ErrInvalidNote, "no blank line before signatures")
@@ -166,15 +180,12 @@ func VerifyNote(note string, verifiers []NoteVerifier) (VerifiedNote, error) {
 		used[i] = true
 		v := verifiers[i]
 		if v.verify == nil {
-			return VerifiedNote{}, errorf(ErrInvalidKey, "verifier %q not built by VerifierFromVkey", v.Name)
+			return VerifiedNote{}, errorf(ErrInvalidKey, "verifier %q not built by VerifierFromVkey or CosignerFromVkey", v.Name)
 		}
 		if !v.verify(message, sig.signature) {
 			return VerifiedNote{}, errorf(ErrInvalidSignature, "bad signature from %s", sig.name)
 		}
 		verified = append(verified, v)
-	}
-	if len(verified) == 0 {
-		return VerifiedNote{}, errorf(ErrInvalidSignature, "no signature from a known key")
 	}
 	return VerifiedNote{Text: text, Verified: verified}, nil
 }

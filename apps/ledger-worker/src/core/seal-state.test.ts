@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { asHash32 } from "@pq-ledger/crypto-ts";
 import {
+  encodeCosignedSizes,
+  encodePendingCosign,
   encodePendingSeal,
+  parseCosignedSizes,
+  parsePendingCosign,
   parsePendingSeal,
   sealAlarmAt,
 } from "./seal-state.ts";
@@ -36,4 +40,24 @@ test("pending seal round-trips and rejects malformed records", () => {
   ]) {
     assert.throws(() => parsePendingSeal(bad), hasCode("corrupt_state"), bad);
   }
+});
+
+test("pending cosign and cosigned sizes round-trip and reject malformed records", () => {
+  const cosign = { size: 4, at: 100, file: "LINE\n", witnesses: ["w"] };
+  assert.deepEqual(parsePendingCosign(encodePendingCosign(cosign)), cosign);
+  const sizes = new Map([["w", 4]]);
+  assert.deepEqual(parseCosignedSizes(encodeCosignedSizes(sizes)), sizes);
+  assert.deepEqual(parseCosignedSizes(null), new Map());
+  for (const bad of [
+    "x",
+    "[]",
+    '{"size":4}',
+    '{"size":-1,"at":1,"file":"","witnesses":[]}',
+  ]) {
+    assert.throws(() => parsePendingCosign(bad), hasCode("corrupt_state"), bad);
+  }
+  assert.throws(
+    () => parseCosignedSizes('{"w":"4"}'),
+    hasCode("corrupt_state"),
+  );
 });

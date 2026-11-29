@@ -23,6 +23,15 @@ type InclusionProofJSON struct {
 	Proof []string `json:"proof"`
 }
 
+// ConsistencyProofJSON mirrors crypto-ts contract.ts ConsistencyProof; the name ConsistencyProof is the proof function.
+type ConsistencyProofJSON struct {
+	EntityID string `json:"entity_id"`
+	OldSize  uint64 `json:"old_size"`
+	NewSize  uint64 `json:"new_size"`
+	// RFC 9162 consistency path, standard base64
+	Proof []string `json:"proof"`
+}
+
 // InitResult mirrors crypto-ts contract.ts.
 type InitResult struct {
 	// entity-<entity_id>

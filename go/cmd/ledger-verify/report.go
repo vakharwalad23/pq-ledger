@@ -46,6 +46,8 @@ const (
 	codePayloadMismatch   = "payload_mismatch"
 	codePayloadMissing    = "payload_missing"
 	codeProofMismatch     = "proof_mismatch"
+	codeBadCosig          = "bad_cosig"
+	codeMissingCosig      = "missing_cosig"
 )
 
 // error codes for exit 2, also in the verify_fail log event
@@ -70,6 +72,12 @@ type finding struct {
 	Message string `json:"message"`
 }
 
+// latest checkpoint size a pinned external witness cosigned
+type witnessCosig struct {
+	Witness string `json:"witness"`
+	Size    uint64 `json:"size"`
+}
+
 type heldCheckpoint struct {
 	Size     uint64   `json:"size"`
 	Root     string   `json:"root"`
@@ -87,6 +95,8 @@ type report struct {
 	// latest checkpoint size in the repo, or the checkpoint size for inclusion
 	Size        uint64 `json:"size"`
 	Checkpoints int    `json:"checkpoints,omitempty"`
+	// only with --witness
+	Cosigned []witnessCosig `json:"cosigned,omitempty"`
 	// lowest seq not proven intact
 	FirstBadSeq     *uint64         `json:"first_bad_seq,omitempty"`
 	Findings        []finding       `json:"findings"`
@@ -202,6 +212,13 @@ func humanReport(r report) string {
 	row("size", fmt.Sprint(r.Size))
 	if r.Checkpoints > 0 {
 		row("checkpoints", fmt.Sprint(r.Checkpoints))
+	}
+	if len(r.Cosigned) > 0 {
+		cosigned := make([]string, len(r.Cosigned))
+		for i, c := range r.Cosigned {
+			cosigned[i] = fmt.Sprintf("%s at size %d", c.Witness, c.Size)
+		}
+		row("cosigned", strings.Join(cosigned, ", "))
 	}
 	if r.Seq != nil {
 		row("seq", fmt.Sprint(*r.Seq))

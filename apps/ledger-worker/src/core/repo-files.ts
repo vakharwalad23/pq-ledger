@@ -19,6 +19,7 @@ const KEYS_DIR = "keys";
 const ENTRIES_DIR = "entries";
 const CHECKPOINTS_DIR = "checkpoints";
 export const LATEST_CHECKPOINT = `${CHECKPOINTS_DIR}/latest`;
+const COSIG_SUFFIX = ".cosig";
 const JSON_INDENT = 2;
 const ISO_DATE_LENGTH = "YYYY-MM-DD".length;
 
@@ -54,6 +55,39 @@ export interface EntryLine {
 
 export function checkpointPath(size: number): string {
   return `${CHECKPOINTS_DIR}/${String(size)}`;
+}
+
+// C2SP signature lines from external witnesses over checkpoints/<size>; appended to it, they form a cosigned note
+export function cosigPath(size: number): string {
+  return `${checkpointPath(size)}${COSIG_SUFFIX}`;
+}
+
+// one line per witness name, sorted, so a re-cosign replaces that witness's older line
+export function cosigFile(
+  existing: string | null,
+  lines: readonly string[],
+): string {
+  const byWitness = new Map<string, string>();
+  const previous = existing?.split("\n").filter((line) => line !== "") ?? [];
+  for (const line of [...previous, ...lines.map((l) => l.trimEnd())]) {
+    byWitness.set(signerName(line), line);
+  }
+  return [...byWitness]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, line]) => `${line}\n`)
+    .join("");
+}
+
+export function cosignMessage(
+  size: number,
+  witnesses: readonly string[],
+): string {
+  return `cosign size=${String(size)} witnesses=${witnesses.join(",")}`;
+}
+
+// a signature line is "<em dash> <name> <base64>"
+function signerName(line: string): string {
+  return line.split(" ")[1] ?? "";
 }
 
 // latest is written from the first commit so readers never special-case an unsealed repo

@@ -2,10 +2,41 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   parseEventTypes,
+  parseExternalWitnesses,
   parsePositiveInt,
   parseWitnessSchedule,
 } from "./config.ts";
 import { hasCode } from "./core/test-support.ts";
+
+const VKEY = "witness.example/a+01020304+BAAA";
+
+test("external witnesses: empty disables, entries need https url and vkey, names unique", () => {
+  assert.deepEqual(parseExternalWitnesses(""), []);
+  assert.deepEqual(
+    parseExternalWitnesses(
+      JSON.stringify([{ url: "https://w.example/sub/", vkey: VKEY }]),
+    ),
+    [{ name: "witness.example/a", url: "https://w.example/sub", vkey: VKEY }],
+  );
+  for (const bad of [
+    "not json",
+    "{}",
+    "[1]",
+    JSON.stringify([{ url: "http://w.example", vkey: VKEY }]),
+    JSON.stringify([{ url: "https://w.example" }]),
+    JSON.stringify([{ url: "https://w.example", vkey: "+id+key" }]),
+    JSON.stringify([
+      { url: "https://a.example", vkey: VKEY },
+      { url: "https://b.example", vkey: VKEY },
+    ]),
+  ]) {
+    assert.throws(
+      () => parseExternalWitnesses(bad),
+      hasCode("invalid_config"),
+      bad,
+    );
+  }
+});
 
 test("positive integer config rejects zero, signs, decimals and junk", () => {
   assert.equal(parsePositiveInt("MAX_BATCH", "500"), 500);

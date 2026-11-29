@@ -30,7 +30,8 @@ const usageText = `usage: ledger-verify <command> [flags]
   inclusion --seq <n> --proof <f> --checkpoint <f> --keys <f>
                                        verify one entry's inclusion proof
 
-common flags: --json (report as JSON), --keys <keys.json> (trusted keys; default the repo's)
+common flags: --json (report as JSON), --keys <keys.json> (trusted keys; default the repo's),
+              --witness <vkey> (external witness whose checkpoints/<size>.cosig lines must verify; repeatable)
 exit codes: 0 intact, 1 tampered, 2 error
 `
 
@@ -117,12 +118,12 @@ func (c cli) clone(fs *flag.FlagSet, args []string) (report, error) {
 }
 
 func (c cli) check(fs *flag.FlagSet, args []string) (report, error) {
-	keysFile := keysFlag(fs)
+	trust := trustFlags(fs)
 	pos, err := parseArgs(fs, args, 1, 1)
 	if err != nil {
 		return report{}, err
 	}
-	s, err := checkDir(pos[0], *keysFile)
+	s, err := checkDir(pos[0], trust)
 	if err != nil {
 		return report{Repo: pos[0]}, err
 	}
@@ -130,7 +131,7 @@ func (c cli) check(fs *flag.FlagSet, args []string) (report, error) {
 }
 
 func (c cli) compare(fs *flag.FlagSet, args []string) (report, error) {
-	keysFile := keysFlag(fs)
+	trust := trustFlags(fs)
 	held := fs.String("checkpoint", "", "held checkpoint: signed note or saved witness email text")
 	pos, err := parseArgs(fs, args, 1, 1)
 	if err != nil {
@@ -144,7 +145,7 @@ func (c cli) compare(fs *flag.FlagSet, args []string) (report, error) {
 	if err != nil {
 		return report{Repo: pos[0]}, err
 	}
-	s, err := checkDir(pos[0], *keysFile)
+	s, err := checkDir(pos[0], trust)
 	if err != nil {
 		return report{Repo: pos[0]}, err
 	}
@@ -155,7 +156,7 @@ func (c cli) compare(fs *flag.FlagSet, args []string) (report, error) {
 }
 
 func (c cli) payloads(fs *flag.FlagSet, args []string) (report, error) {
-	keysFile := keysFlag(fs)
+	trust := trustFlags(fs)
 	exportFile := fs.String("export", "", "JSONL export: one {\"seq\": n, \"event\": {...}} per line, data in clear")
 	pos, err := parseArgs(fs, args, 1, 1)
 	if err != nil {
@@ -165,7 +166,7 @@ func (c cli) payloads(fs *flag.FlagSet, args []string) (report, error) {
 	if err != nil {
 		return report{Repo: pos[0]}, err
 	}
-	s, err := checkDir(pos[0], *keysFile)
+	s, err := checkDir(pos[0], trust)
 	if err != nil {
 		return report{Repo: pos[0]}, err
 	}
@@ -239,19 +240,47 @@ func isSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
-func checkDir(dir, keysFile string) (*repoState, error) {
+type trust struct {
+	keysFile  *string
+	witnesses *vkeyList
+}
+
+type vkeyList []string
+
+func (l *vkeyList) String() string { return strings.Join(*l, ",") }
+
+func (l *vkeyList) Set(vkey string) error {
+	*l = append(*l, vkey)
+	return nil
+}
+
+func trustFlags(fs *flag.FlagSet) trust {
+	t := trust{keysFile: keysFlag(fs), witnesses: &vkeyList{}}
+	fs.Var(t.witnesses, "witness", "external witness vkey (Ed25519 0x04 or ML-DSA-44 0x06) whose cosignatures must verify; repeatable")
+	return t
+}
+
+func checkDir(dir string, t trust) (*repoState, error) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return nil, fail(codeInvalidArgs, "%s is not a directory", dir)
 	}
 	var pinned []crypto.NoteVerifier
-	if keysFile != "" {
-		keys, err := readKeysFile(keysFile)
+	if *t.keysFile != "" {
+		keys, err := readKeysFile(*t.keysFile)
 		if err != nil {
 			return nil, err
 		}
 		pinned = keys
 	}
-	return checkRepo(os.DirFS(dir), pinned)
+	witnesses := make([]crypto.NoteVerifier, 0, len(*t.witnesses))
+	for _, vkey := range *t.witnesses {
+		w, err := crypto.CosignerFromVkey(vkey)
+		if err != nil {
+			return nil, fail(codeInvalidKeys, "--witness: %w", err)
+		}
+		witnesses = append(witnesses, w)
+	}
+	return checkRepo(os.DirFS(dir), pinned, witnesses)
 }
 
 func readKeysFile(path string) ([]crypto.NoteVerifier, error) {
@@ -275,7 +304,10 @@ func readRequired(path, flagName string) (string, error) {
 }
 
 func repoReport(dir string, s *repoState) report {
-	return report{Repo: dir, Origin: s.origin, Size: s.latestSize(), Checkpoints: len(s.checkpoints), Findings: s.findings}
+	return report{
+		Repo: dir, Origin: s.origin, Size: s.latestSize(), Checkpoints: len(s.checkpoints),
+		Cosigned: s.cosigned, Findings: s.findings,
+	}
 }
 
 // JSON lines on stderr: ts, level, event, component, request_id (per run)

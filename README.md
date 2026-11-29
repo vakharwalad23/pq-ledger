@@ -1,6 +1,6 @@
 # PQ Ledger
 
-Per-entity audit ledger on Cloudflare. Every entity gets its own git repo (Cloudflare Artifacts), entries are Merkle-hashed (RFC 6962), checkpoints are signed with ML-DSA-65 + Ed25519, and witnesses hold signed checkpoints by email. Anyone with a read token can `git clone` and verify.
+Per-entity audit ledger on Cloudflare. Every entity gets its own git repo (Cloudflare Artifacts), entries are Merkle-hashed (RFC 6962), checkpoints are signed with ML-DSA-65 + Ed25519, and witnesses hold signed checkpoints by email and, optionally, cosign them as C2SP tlog witnesses. Anyone with a read token can `git clone` and verify.
 
 ## Components
 
@@ -62,8 +62,14 @@ pnpm exec wrangler secrets-store secret create <STORE_ID> --name ADMIN_TOKEN --s
 2. Secrets Store (one per account): `pnpm exec wrangler secrets-store store list --remote`, or `store create ledger --remote` if none; put its ID in every `store_id`; load the 5 secrets above with `--remote`.
 3. Artifacts: namespace `ledger` is created with its first repo (no create command); check with `pnpm exec wrangler artifacts namespaces get ledger`.
 4. Email: `pnpm exec wrangler email sending enable <your-domain>`; add the records from `pnpm exec wrangler email sending dns get <your-domain>` to the zone (not added automatically).
-5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `routes` custom domain, `allowed_sender_addresses`, `WITNESS_FROM` (one of the allowed senders), `VERIFY_URL`, `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily witness email time), `ADMIN_WITNESS_EMAIL` (inbox for the `_admin` token ledger's checkpoints), `EVENT_TYPES` (optional comma list), `ratelimits` limit (default 100 requests / 10 s per entity), `ALERT_EMAIL` (operator inbox for alerts), `ALERT_SEAL_FAILS` + `ALERT_BACKLOG` (alert thresholds), `SELF_CHECK_INTERVAL_MS` (default 1 day).
+5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `routes` custom domain, `allowed_sender_addresses`, `WITNESS_FROM` (one of the allowed senders), `VERIFY_URL`, `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily witness email time), `ADMIN_WITNESS_EMAIL` (inbox for the `_admin` token ledger's checkpoints), `EVENT_TYPES` (optional comma list), `ratelimits` limit (default 100 requests / 10 s per entity), `ALERT_EMAIL` (operator inbox for alerts), `ALERT_SEAL_FAILS` + `ALERT_BACKLOG` (alert thresholds), `SELF_CHECK_INTERVAL_MS` (default 1 day), `EXTERNAL_WITNESSES` (optional, see below).
 6. `pnpm deploy` from `apps/ledger-worker`.
+
+### External witnesses (optional)
+
+- Each entity is its own log: the witness operator registers origin `ORIGIN_PREFIX + <entity_id>` with our Ed25519 vkey (`keys/ledger-ed25519.pub`).
+- Set `EXTERNAL_WITNESSES` to a JSON string: `[{"url":"https://<submission prefix>","vkey":"<witness vkey>"}]`; vkey type `0x04` (Ed25519 cosignature) or `0x06` (ML-DSA-44).
+- The daily witness run then posts `add-checkpoint` to each witness and commits verified lines to `checkpoints/<size>.cosig`; empty (default) = off.
 
 ## Call the API
 
@@ -129,6 +135,7 @@ ledger-verify inclusion --seq <n> --proof <proof.json> --checkpoint <note> --key
 
 - Exit codes: 0 intact, 1 tampered, 2 error; `--json` for a machine-readable report.
 - `--keys <keys.json>` (e.g. from `/.well-known/ledger-keys.json`) pins the trusted keys instead of the repo's own `keys/keys.json`.
+- `--witness <vkey>` (repeatable) pins an external witness: its `checkpoints/<size>.cosig` lines must verify and it must have cosigned at least once; the report lists the latest size each one cosigned.
 - Tampered output names `first_bad_seq`: the lowest entry not proven intact.
 
 ## Integration and load tests

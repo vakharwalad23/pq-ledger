@@ -61,16 +61,21 @@ export function witnessDueAt(store: LedgerStore): number | null {
   return numericMeta(store, "witness_due_at");
 }
 
-// claims the run before sending: a failed send waits for the next day instead of looping the alarm
-export function claimWitnessRun(deps: WitnessDeps): CheckpointRow | null {
+// claims the daily run before sending: a failed send waits for the next day instead of looping the alarm
+export function claimWitnessRun(deps: WitnessDeps): boolean {
   const { store } = deps;
   const now = deps.now();
   const due = witnessDueAt(store);
-  if (due === null || now < due) return null;
+  if (due === null || now < due) return false;
   store.setMeta(
     "witness_due_at",
     String(nextWitnessAt(now, deps.witnessSchedule)),
   );
+  return true;
+}
+
+// the latest checkpoint, unless the witness inbox already holds it
+export function checkpointToEmail(store: LedgerStore): CheckpointRow | null {
   const checkpoint = store.checkpoint(null);
   const witnessed = numericMeta(store, "last_witness_size");
   if (checkpoint === null) return null;

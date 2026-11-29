@@ -8,6 +8,7 @@ import {
   toBase64Url,
   toHex,
 } from "./bytes.ts";
+import type { CosignatureAlgorithm } from "./cosignature.ts";
 import { CryptoError } from "./errors.ts";
 import {
   KEY_ID_LENGTH,
@@ -19,7 +20,6 @@ import {
 
 // taken from the global subtle so it is Node's or workerd's key type, whichever compiles this
 type CryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
-type SignatureSpec = (typeof SIGNATURE_ALGORITHMS)[number];
 
 const SIGNATURE_PREFIX = "\u2014 ";
 const SIGNATURE_SEPARATOR = "\n\n";
@@ -39,8 +39,11 @@ export interface NoteSigner {
 export interface NoteVerifier {
   readonly name: string;
   readonly keyId: Uint8Array;
-  readonly algorithm: SignatureAlgorithm;
-  readonly publicKey: CryptoKey;
+  readonly algorithm: SignatureAlgorithm | CosignatureAlgorithm;
+  readonly verify: (
+    text: Uint8Array<ArrayBuffer>,
+    signature: Uint8Array<ArrayBuffer>,
+  ) => Promise<boolean>;
 }
 
 export interface VerifiedNote {
@@ -75,15 +78,12 @@ export async function signerFromJwk(
     name,
     keyId: await keyId(name, spec.sigType, publicKey),
     algorithm: spec.alg,
-    privateKey: await importJwk(spec, { ...fields, ...spec.jwk }, "sign"),
+    privateKey: await importJwk(spec.alg, { ...fields, ...spec.jwk }, "sign"),
   };
 }
 
 export async function verifierFromVkey(vkey: string): Promise<NoteVerifier> {
-  // base64 may itself contain '+', so only the first two separate fields
-  const [name = "", idHex = "", ...rest] = vkey.split("+");
-  checkKeyName(name);
-  const typed = fromBase64(rest.join("+"));
+  const { name, idHex, typed } = parseVkey(vkey);
   const spec = SIGNATURE_ALGORITHMS.find(({ sigType }) =>
     equalBytes(typed.subarray(0, sigType.length), sigType),
   );
@@ -96,12 +96,25 @@ export async function verifierFromVkey(vkey: string): Promise<NoteVerifier> {
     throw new CryptoError("invalid_key", `key id ${idHex} does not match key`);
   }
   const jwk = { ...spec.jwk, [spec.publicField]: toBase64Url(publicKey) };
+  const key = await importJwk(spec.alg, jwk, "verify");
   return {
     name,
     keyId: id,
     algorithm: spec.alg,
-    publicKey: await importJwk(spec, jwk, "verify"),
+    verify: (text, signature) =>
+      crypto.subtle.verify(spec.alg, key, signature, text),
   };
+}
+
+export function parseVkey(vkey: string): {
+  name: string;
+  idHex: string;
+  typed: Uint8Array<ArrayBuffer>;
+} {
+  // base64 may itself contain '+', so only the first two separate fields
+  const [name = "", idHex = "", ...rest] = vkey.split("+");
+  checkKeyName(name);
+  return { name, idHex, typed: fromBase64(rest.join("+")) };
 }
 
 export async function signNote(
@@ -141,7 +154,8 @@ export async function verifyNote(
   const lines = block.slice(0, -1).split("\n");
   if (lines.length > MAX_SIGNATURES) throw malformed("too many signatures");
 
-  const message = encoder.encode(text);
+  // copied so it is ArrayBuffer-backed under both Node and workerd typings
+  const message = new Uint8Array(encoder.encode(text));
   const verified: NoteVerifier[] = [];
   for (const line of lines) {
     const { name, id, signature } = parseSignatureLine(line);
@@ -152,13 +166,7 @@ export async function verifyNote(
     if (verified.includes(verifier)) {
       throw malformed(`duplicate signature from ${name}`);
     }
-    const ok = await crypto.subtle.verify(
-      verifier.algorithm,
-      verifier.publicKey,
-      signature,
-      message,
-    );
-    if (!ok) {
+    if (!(await verifier.verify(message, signature))) {
       throw new CryptoError("invalid_signature", `bad signature from ${name}`);
     }
     verified.push(verifier);
@@ -169,7 +177,7 @@ export async function verifyNote(
   return { text, verified };
 }
 
-function parseSignatureLine(line: string): {
+export function parseSignatureLine(line: string): {
   name: string;
   id: Uint8Array;
   signature: Uint8Array<ArrayBuffer>;
@@ -192,16 +200,16 @@ function parseSignatureLine(line: string): {
   };
 }
 
-async function importJwk(
-  spec: SignatureSpec,
+export async function importJwk(
+  alg: string,
   // workerd's JsonWebKey requires kty
   jwk: webcrypto.JsonWebKey & { readonly kty: string },
   usage: "sign" | "verify",
 ): Promise<CryptoKey> {
   try {
-    return await crypto.subtle.importKey("jwk", jwk, spec.alg, false, [usage]);
+    return await crypto.subtle.importKey("jwk", jwk, alg, false, [usage]);
   } catch (cause) {
-    throw new CryptoError("invalid_key", `cannot import ${spec.alg} key`, {
+    throw new CryptoError("invalid_key", `cannot import ${alg} key`, {
       cause,
     });
   }
