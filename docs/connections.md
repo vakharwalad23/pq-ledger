@@ -20,7 +20,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | LedgerDO | Artifacts binding | binding | account | `init`: create (`ALREADY_EXISTS` -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (`checkpoints/0`), createToken write 300s; seal: get (never creates), info, log, `readTree` for base trees, createToken write 300s | `ArtifactsError` codes pass through; missing tree -> `LedgerError` `missing_git_tree` | built (S06) |
 | LedgerDO | Secrets Store | binding | account | `KEYS_JSON` (keys.json), ML-DSA / Ed25519 private JWK | bad JSON / shape -> `invalid_config`; signer not active in keys.json -> `key_mismatch`; `init` fails / seal logs `seal_fail` and retries in 60 s; nothing pushed | built (S06): read per `init` that signs or verifies and per new seal (not on retries of a saved pending seal) |
 | keygen | Secrets Store | `wrangler secrets-store secret create` (manual, interactive) | wrangler login | private JWK files | operator retries | built |
-| LedgerDO | Email Service | binding | account | signed checkpoint text | retry next day | (planned) |
+| LedgerDO | Email Service | `send_email` binding `EMAIL`, builder `send({ from: WITNESS_FROM, to, subject, text })` | account; sender must be in `allowed_sender_addresses` | witness email (see Payloads) | daily job: `send()` rejection -> `witness_fail`, retried at the next daily run; `resendWitness`: thrown as `email_send_failed`; post-acceptance bounces not visible to the DO | built (S07) |
 | LedgerDO | External witness | HTTPS | witness key | checkpoint + consistency proof -> cosig | skip, log | (planned) |
 | Admin | Worker | HTTPS | `ADMIN_TOKEN` bearer | audit token request | 401/403 | (planned) |
 | ledger-verify | Artifacts | git clone HTTPS | read token as `Authorization: Bearer` (`git -c http.extraHeader=...`) or Basic `x:<token>` | full repo | exit 2 | (planned) |
@@ -37,7 +37,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | KEYS_JSON | Secrets Store | `default_secrets_store` / `KEYS_JSON` (keygen `keys/keys.json`) | binding added (S06); prod secret not created, not deployed |
 | API_HMAC_SECRET | Secrets Store | `default_secrets_store` / `API_HMAC_SECRET` | deployed |
 | ADMIN_TOKEN | Secrets Store | `default_secrets_store` / `ADMIN_TOKEN` | deployed |
-| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR`, `WITNESS_TZ`, `PAYLOAD_MODE`, `EVENT_TYPES` | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), not deployed |
+| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR` (0-23), `WITNESS_TZ` (IANA), `WITNESS_FROM`, `VERIFY_URL`, `PAYLOAD_MODE`, `EVENT_TYPES` | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), `WITNESS_FROM`, `VERIFY_URL` added (S07), not deployed |
 
 ## Endpoints
 
@@ -64,6 +64,7 @@ Every path currently returns `404 {"error":"not_found"}` until routes are built.
 | POST | /v1/entities/:id/audit-token | admin | `{ ttl }` | `{ remote, token, expiresAt }` | (planned) |
 | GET | /v1/entities/:id/status | admin | - | status | (planned) |
 | GET | /.well-known/ledger-keys.json | public | - | keys | (planned) |
+| GET | /verify | public | - | plain-text verify instructions (`VERIFY_URL`, linked from witness emails) | (planned, S08) |
 
 ## LedgerDO RPC
 
@@ -78,12 +79,13 @@ Every method takes `requestId` last (logged as `request_id`). `init`, `append`, 
 | getCheckpoint | size or null (latest), requestId | signed note text | `not_found` (no checkpoint at that size, or none before `init`) | built |
 | getInclusionProof | seq, size, requestId | `InclusionProof` | `not_found` (empty ledger), `invalid_range` (seq >= size or size > tree size) | built |
 | getConsistencyProof | oldSize, newSize, requestId | `ConsistencyProof` | `not_found` (empty ledger), `invalid_range` (old > new or new > tree size) | built |
-| setWitnessEmail | email | ok | - | (planned, S07; `init` updates it meanwhile) |
+| setWitnessEmail | email, requestId | void | `invalid_email`, `not_found` (before `init`) | built; new address clears `last_witness_*`, sets `witness_due_at` if unset, schedules the alarm |
+| resendWitness | requestId | `{ size }` (checkpoint emailed) | `not_found` (before `init`), `email_send_failed` | built; sends now, records `last_witness_*`, no retry |
 | issueAuditToken | ttl | token | - | (planned) |
 | status | requestId | `LedgerStatus` | - | built |
 
 - Proof sizes are any size <= tree size; signed checkpoint sizes are 0 and every seal size
-- Error codes: `LedgerError` (`apps/ledger-worker/src/core/errors.ts`) or `CryptoError` from crypto-ts; `invalid_config` if `PAYLOAD_MODE` is not `full`/`hash_only` (DO construction)
+- Error codes: `LedgerError` (`apps/ledger-worker/src/core/errors.ts`) or `CryptoError` from crypto-ts; `invalid_config` if `PAYLOAD_MODE` is not `full`/`hash_only`, `WITNESS_EMAIL_HOUR` is not 0-23 or `WITNESS_TZ` is not an IANA zone (DO construction)
 
 ## Payloads
 
@@ -93,7 +95,8 @@ Every method takes `requestId` last (logged as `request_id`). `init`, `append`, 
 - `InitResult` (`apps/ledger-worker/src/service/provision.ts`): `repo` (`entity-<entity_id>`), `size` (latest checkpoint size), `head_sha` (current repo HEAD)
 - Seal commit (`pushSeal`, `core/repo-files.ts`): files `entries/YYYY/MM/DD/<fromSeq>-<toSeq>.jsonl` (UTC day of `sealedAt`), `checkpoints/<toSeq+1>`, `checkpoints/latest` (same signed note); parent = `head_sha`; message `seal <fromSeq>-<toSeq> size=<size> root=<b64>`; author/committer `ledger-bot <GIT_AUTHOR_EMAIL>` at `sealedAt` (whole seconds); alarm passes the saved pending seal
 - Entries JSONL line (`entriesFile`, `core/repo-files.ts`): `canonicalJson({ event?, leaf_hash, received_at, seq })` + `\n`, ordered by seq; `event` = stored canonical event (`full` mode only), so `leafHash(UTF-8(canonicalJson(event))) == leaf_hash`; `leaf_hash` std base64, `received_at` unix ms
-- `LedgerStatus` (`service/ledger.ts`): `entity_id` (null before first write), `size`, `sealed_size`, `pending` (= size - sealed_size, counts entries before `init` too), `repo`, `head_sha` (null before `init`)
+- `LedgerStatus` (`service/ledger.ts`): `entity_id` (null before first write), `size`, `sealed_size`, `pending` (= size - sealed_size, counts entries before `init` too), `repo`, `head_sha` (null before `init`), `last_witness_size`, `last_witness_at` (unix ms; null until a witness email is sent to the current address)
+- Witness email (`witnessMessage`, `core/witness-email.ts`): plain text from `WITNESS_FROM` to `witness_email`; subject `Your ledger checkpoint: <size> entries`; body = entity, entry count, root (std base64), the signed note unchanged, 3 verify steps (`ledger-verify clone`, `ledger-verify compare --checkpoint`), `Instructions: <VERIFY_URL>`
 - Initial repo commit: `README.md`, `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub` (active vkey per alg + `\n`), `keys/keys.json` (manifest, 2-space JSON + `\n`), `checkpoints/0` = `checkpoints/latest` (signed empty checkpoint, origin `ORIGIN_PREFIX + entity_id`, root `SHA-256("")`); no parents; message `init <entity_id> size=0 root=<b64>`; author/committer `ledger-bot <GIT_AUTHOR_EMAIL>`; branch `main`
 - Leaf: `leafHash(UTF-8(canonicalJson(event)))` over the whole event as received; `full` mode stores that canonical JSON as `payload`, `hash_only` stores none
 - `InclusionProof` (crypto-ts `contract.ts`): `entity_id`, `seq`, `size`, `leaf_hash`, `proof` (RFC 9162 audit path, std base64, leaf side first)

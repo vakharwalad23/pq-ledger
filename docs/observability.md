@@ -29,8 +29,9 @@ LedgerDO logs one event per successful RPC; failed RPCs throw and are logged onc
 | seal_fail | do | error | request_id, entity_id, from_seq + to_seq (once a pending seal exists), retry_in_ms, error_code (`key_mismatch`/`invalid_config` = signing, `git_push_*` = push), error | built; replaces planned `sign_fail` |
 | push_ok | git | info | request_id, entity_id, commit_sha, to_seq (seal only), attempt, duration_ms | built (`init` and seal) |
 | push_fail | git | error | request_id, entity_id, commit_sha, to_seq (seal only), attempt, error_code, error | built; one per failed attempt, final failure also thrown |
-| witness_sent | email | info | entity_id, size, email_hash | (planned) |
-| witness_fail | email | warn | entity_id, size, error | (planned) |
+| witness_email_set | do | info | request_id, entity_id, email_hash, changed | built |
+| witness_sent | email | info | request_id (alarm run or RPC), entity_id, size, email_hash, trigger (`daily`/`resend`) | built |
+| witness_fail | email | warn | request_id (alarm run), entity_id, size, retry_at (next daily run), error_code (`email_send_failed`), error | built (daily job only; resend failures are thrown) |
 | cosign_ok | witness | info | entity_id, size, witness | (planned) |
 | cosign_fail | witness | warn | entity_id, size, witness, error | (planned) |
 | token_issued | tokens | info | entity_id, scope, token_id, ttl, actor | (planned) |
@@ -57,7 +58,7 @@ LedgerDO logs one event per successful RPC; failed RPCs throw and are logged onc
    Onboarding: `entity_id` -> `init` -> `repo`, initial `commit_sha`.
 3. `entity_id` + `seq` -> `seal_ok` with from_seq <= seq <= to_seq -> `size`, `root`, `commit_sha` (same `request_id` on its `push_ok`).
 4. `size` -> `push_ok` -> `commit_sha` -> `git show <sha>` in entity repo.
-5. `size` -> `witness_sent` -> witness inbox copy.
+5. `entity_id` + `size` -> first `witness_sent` with size >= it -> `email_hash` -> witness inbox copy (subject `Your ledger checkpoint: <size> entries`).
 6. Confirm with `ledger-verify inclusion` and `ledger-verify compare`.
 
 ## Retention and audit
