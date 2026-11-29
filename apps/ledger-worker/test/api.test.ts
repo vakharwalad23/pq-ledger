@@ -13,6 +13,8 @@ import { WITNESS, keys, seedKeys } from "./support.ts";
 const HOST = "https://ledger.test";
 const HMAC_SECRET = "test-hmac-secret";
 const ADMIN_TOKEN = "test-admin-token";
+// ENTITY_RATE_LIMIT simple.limit in wrangler.jsonc
+const RATE_LIMIT = 100;
 
 beforeAll(async () => {
   await seedKeys();
@@ -108,8 +110,16 @@ describe("public api", () => {
     });
     expect(witness.status).toBe(204);
 
+    const resend = await backend("POST", `${base}/witness:resend`);
+    expect(resend.status).toBe(200);
+    expect(await resend.json()).toEqual({ size: 0 });
+
     const status = await admin("GET", `${base}/status`);
-    expect(await status.json()).toMatchObject({ entity_id: id, size: 3 });
+    expect(await status.json()).toMatchObject({
+      entity_id: id,
+      size: 3,
+      last_witness_size: 0,
+    });
 
     const conflict = await backend("POST", `${base}/events`, {
       ...event(id, 0),
@@ -174,6 +184,18 @@ describe("public api", () => {
       event(ADMIN_LEDGER_ID, 9),
     );
     expect(forged.status).toBe(400);
+  });
+
+  it("rate limits backend requests per entity", async () => {
+    const limited = `/v1/entities/rl-${crypto.randomUUID()}/receipts/0`;
+    const statuses: number[] = [];
+    for (let i = 0; i < RATE_LIMIT + 10; i += 1) {
+      statuses.push((await backend("GET", limited)).status);
+    }
+    expect(statuses.slice(0, RATE_LIMIT).every((s) => s === 404)).toBe(true);
+    expect(statuses.slice(RATE_LIMIT)).toContain(429);
+    const other = `/v1/entities/rl-${crypto.randomUUID()}/receipts/0`;
+    expect((await backend("GET", other)).status).toBe(404);
   });
 
   it("serves the public keys and verify page without auth", async () => {
