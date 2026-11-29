@@ -11,7 +11,7 @@
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned) |
 | crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `Receipt` type | built |
-| crypto-go | library | Go parity of crypto-ts | (planned) |
+| crypto-go | library | `go/crypto`: byte-identical Go port of crypto-ts (same vectors), ML-DSA-65 via circl, `Receipt` type | built |
 | SDKs (TS, Go) | library | app backend client | (planned) |
 | ledger-verify | Go CLI | clone, check, compare, inclusion | (planned) |
 | keygen | Node CLI | ML-DSA-65 + Ed25519 keys, JWK + vkey + keys.json, rotation | built |
@@ -83,6 +83,13 @@ App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
 | Strict base64 everywhere (decode + re-encode must match) | one encoding per value; no malleable checkpoints or notes |
 | Sizes and seq are JS numbers, safe-integer checked | 2^53 cap per entity; bigint only if ever needed |
 | JCS key order = UTF-16 code units | RFC 8785; Go port must not sort by UTF-8 bytes |
+| Go `CanonicalJSON` takes JSON text, not a Go value | `encoding/json` maps lone surrogates and invalid UTF-8 to U+FFFD; callers with a value `json.Marshal` first |
+| Go JCS numbers: ES Number::toString over `strconv` shortest digits | matched Node `JSON.stringify` on 201,863 random doubles (2026-11-29) |
+| Go signed note hand-ported, not `x/mod/sumdb/note` | x/mod drops duplicate signatures (vector expects malformed) and decodes base64 loosely |
+| Go ML-DSA-65 via circl, swap to stdlib `crypto/mldsa` when public | Go 1.26 has only an internal package; Go-signed notes verify in crypto-ts and vice versa |
+| Go key-name whitespace = JS `\s` (unicode.IsSpace minus U+0085, plus U+FEFF) | crypto-ts validates names with `/[^\s+]/u`; sets checked equal over all code points |
+| Go `SignerFromJWK` rejects a JWK whose public key does not match its seed | a mismatched key would sign under the wrong key id |
+| Go sizes `uint64`, checkpoint size capped at 2^53-1 | same accept/reject as crypto-ts |
 | Artifacts jurisdiction not set | no jurisdiction option in Artifacts docs (2026-11-28) |
 | Raw smart-HTTP receive-pack, not isomorphic-git | zero deps, no fs, no fetch; isomorphic-git needs parent objects locally and walks the full tree; worker + crypto-ts + git bundle ~23 KiB |
 | Push only objects on written paths, non-thin pack (no deltas) | ~9 objects / ~4 KB per seal; cost tracks path depth, not repo size |

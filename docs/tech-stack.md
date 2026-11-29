@@ -201,9 +201,61 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Status | GA |
 | Added | 2026-11-28 |
 
+### Go
+| Field | Value |
+|---|---|
+| Kind | runtime |
+| Version | toolchain 1.26 (dev on 1.26.0); `go/go.mod` declares `go 1.25.0` (`go mod init` default, circl minimum) |
+| Used in | go/ (single module `github.com/vakharwalad23/pq-ledger/go`) |
+| Why | verifier CLI and Go SDK need a native, byte-identical port of crypto-ts |
+| How used | `cd go && go vet ./... && go test -race ./...` |
+| Alternatives considered | none (Go is the verifier language) |
+| What breaks if changed | `go.mod` go line < 1.25 breaks circl; stdlib `crypto/mldsa` not public in 1.26 |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### staticcheck
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | honnef.co/go/tools v0.8.2 |
+| Used in | go/ |
+| Why | Go lint required by clean-code and go rules |
+| How used | `cd go && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` (not in go.mod; a binary built with Go < 1.25 cannot load the module) |
+| Alternatives considered | golangci-lint (not installed, more config) |
+| What breaks if changed | lint findings only |
+| Status | GA |
+| Added | 2026-11-29 |
+
 ## Libraries
 
-(planned: zod, Go ML-DSA, Go slog, vitest-pool-workers)
+### github.com/cloudflare/circl
+| Field | Value |
+|---|---|
+| Kind | library |
+| Version | v1.6.5 (pinned in go/go.mod) |
+| Used in | go/crypto |
+| Why | ML-DSA-65 (FIPS 204) in Go; stdlib has only `crypto/internal/fips140/mldsa` in Go 1.26 |
+| How used | `sign/mldsa/mldsa65`: `PublicKey.UnmarshalBinary`, `Verify(pk, msg, nil, sig)`, `NewKeyFromSeed` (JWK `priv` seed), `SignTo(..., randomized=true)`; empty context, pure ML-DSA |
+| Alternatives considered | stdlib `crypto/mldsa` (not exposed yet), `x/mod/sumdb/note` for notes (drops duplicate signatures, loose base64) |
+| What breaks if changed | Go ML-DSA-65 sign/verify; swap to stdlib when public, keep the shared vectors green |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### golang.org/x/sys
+| Field | Value |
+|---|---|
+| Kind | library |
+| Version | v0.47.0 (indirect) |
+| Used in | go/ (via circl `simd/keccakf1600`) |
+| Why | circl CPU feature detection |
+| How used | not imported directly |
+| Alternatives considered | none (transitive) |
+| What breaks if changed | circl build |
+| Status | GA |
+| Added | 2026-11-29 |
+
+(planned: zod, Go slog, vitest-pool-workers)
 
 ## Change log
 
@@ -228,3 +280,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-28 | nodejs_compat | new use | on | git push: sha1, `node:zlib` deflate |
 | 2026-11-28 | @types/node | new use | 24.19.4 | ledger-worker `types: ["node"]` |
 | 2026-11-28 | git (CLI) | added | - -> >=2.32 | worker test oracle |
+| 2026-11-29 | Go | added | - -> 1.26 (module go 1.25.0) | go/crypto |
+| 2026-11-29 | github.com/cloudflare/circl | added | - -> v1.6.5 | Go ML-DSA-65 |
+| 2026-11-29 | golang.org/x/sys | added | - -> v0.47.0 | indirect via circl |
+| 2026-11-29 | staticcheck | added | - -> v0.8.2 | Go lint via go run |

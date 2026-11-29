@@ -23,6 +23,10 @@ const vectors = loadVector("signed-note") as {
     error: ErrorKind;
     note: string;
   }[];
+  jwk: {
+    name: string;
+    keys: readonly { jwk: Record<string, string>; vkey: string }[];
+  };
 };
 
 const ERROR_CODES: Record<ErrorKind, readonly CryptoError["code"][]> = {
@@ -92,6 +96,22 @@ test("hybrid ml-dsa-65 + ed25519 vector verifies with each and both keys", async
   for (const verifier of verifiers) {
     assert.deepEqual((await verifyNote(note, [verifier])).verified, [verifier]);
   }
+});
+
+test("jwk vector signers match their vkeys and sign verifiable notes", async () => {
+  const { name, keys } = vectors.jwk;
+  const signers = await Promise.all(
+    keys.map(({ jwk }) => signerFromJwk(name, jwk)),
+  );
+  const verifiers = await Promise.all(
+    keys.map(({ vkey }) => verifierFromVkey(vkey)),
+  );
+  assert.deepEqual(
+    signers.map((s) => s.keyId),
+    verifiers.map((v) => v.keyId),
+  );
+  const note = await signNote(vectors.hybrid.text, signers);
+  assert.equal((await verifyNote(note, verifiers)).verified.length, 2);
 });
 
 test("shared invalid notes are rejected", async () => {
