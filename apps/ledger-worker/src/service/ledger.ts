@@ -10,7 +10,9 @@ import {
   toBase64,
 } from "@pq-ledger/crypto-ts";
 import { LedgerError } from "../core/errors.ts";
+import { asGitOid } from "../core/git-objects.ts";
 import { type CanonicalEvent, canonicalizeEvent } from "../core/event.ts";
+import type { RepoHead } from "./repo.ts";
 
 export type PayloadMode = "full" | "hash_only";
 
@@ -32,6 +34,8 @@ export type MetaKey =
   | "last_witness_size"
   | "last_witness_at"
   | "pending_seal"
+  | "pending_cosign"
+  | "cosigned_sizes"
   | "self_check_due_at"
   | "self_check_faults"
   | "seal_fail_streak"
@@ -155,6 +159,14 @@ export function requireMeta(store: LedgerStore, key: MetaKey): string {
     throw new LedgerError("corrupt_state", `meta ${key} missing after init`);
   }
   return value;
+}
+
+// HEAD as this ledger last pushed it
+export function recordedHead(store: LedgerStore): RepoHead {
+  return {
+    commit: asGitOid(requireMeta(store, "head_sha")),
+    tree: asGitOid(requireMeta(store, "head_tree")),
+  };
 }
 
 export function readCheckpoint(

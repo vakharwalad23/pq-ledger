@@ -8,6 +8,8 @@ import {
 } from "@pq-ledger/crypto-ts";
 import {
   checkpointPath,
+  cosigFile,
+  cosigPath,
   entriesFile,
   initialRepoFiles,
   sealFiles,
@@ -110,4 +112,17 @@ test("entries file: one JCS line per entry, event only when stored", () => {
     new TextEncoder().encode(canonicalJson(line.event)),
   );
   assert.equal(toBase64(rederived), line.leaf_hash);
+});
+
+test("cosig file keeps one line per witness, sorted, newest line wins", () => {
+  assert.equal(cosigPath(8), "checkpoints/8.cosig");
+  const line = (name: string, sig: string): string => `-- ${name} ${sig}\n`;
+  assert.equal(cosigFile(null, [line("b", "1")]), line("b", "1"));
+  assert.equal(
+    cosigFile(line("b", "1") + line("c", "1"), [
+      line("a", "2"),
+      line("c", "2"),
+    ]),
+    line("a", "2") + line("b", "1") + line("c", "2"),
+  );
 });

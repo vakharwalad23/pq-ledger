@@ -1,7 +1,6 @@
 import { encodeCheckpoint, frontierRoot, signNote } from "@pq-ledger/crypto-ts";
 import { checkpointOrigin } from "../core/entity.ts";
 import { LedgerError } from "../core/errors.ts";
-import { asGitOid } from "../core/git-objects.ts";
 import { entriesFile } from "../core/repo-files.ts";
 import {
   type PendingSeal,
@@ -10,7 +9,7 @@ import {
 } from "../core/seal-state.ts";
 import type { SigningKeys } from "../core/signing-keys.ts";
 import type { PushLog } from "./git-push.ts";
-import { type LedgerStore, requireMeta } from "./ledger.ts";
+import { type LedgerStore, recordedHead, requireMeta } from "./ledger.ts";
 import type { RepoHead, RepoHost } from "./repo.ts";
 import { type SealPushDeps, pushSeal } from "./seal-push.ts";
 
@@ -40,10 +39,7 @@ export async function prepareSeal(
   const { store } = deps;
   if (store.meta("head_sha") === null) return null;
   const repo = requireMeta(store, "repo_name");
-  const head = {
-    commit: asGitOid(requireMeta(store, "head_sha")),
-    tree: asGitOid(requireMeta(store, "head_tree")),
-  };
+  const head = recordedHead(store);
   const saved = store.meta("pending_seal");
   if (saved !== null) return { repo, head, seal: parsePendingSeal(saved) };
 
