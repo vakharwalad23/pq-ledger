@@ -24,3 +24,25 @@ export interface RepoHost {
   // existing repo only; never creates one
   get(name: string): Promise<LedgerRepo>;
 }
+
+export interface IssuedToken {
+  readonly id: string;
+  readonly plaintext: string;
+  readonly expiresAt: string;
+}
+
+export interface TokenInfo {
+  readonly id: string;
+  readonly scope: "read" | "write";
+  readonly state: "active" | "expired" | "revoked";
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+export interface RepoTokens extends Disposable {
+  readonly remote: string;
+  issueRead(ttlSeconds: number): Promise<IssuedToken>;
+  list(): Promise<readonly TokenInfo[]>;
+  // false: no such token in this repo
+  revoke(tokenId: string): Promise<boolean>;
+}

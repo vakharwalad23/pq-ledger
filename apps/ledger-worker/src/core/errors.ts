@@ -6,6 +6,7 @@ type LedgerErrorCode =
   | "git_push_rejected"
   | "invalid_config"
   | "key_mismatch"
+  | "invalid_request"
   | "invalid_event"
   | "invalid_entity_id"
   | "invalid_email"
