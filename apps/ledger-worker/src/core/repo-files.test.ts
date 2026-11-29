@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkpointPath, initialRepoFiles } from "./repo-files.ts";
+import { asHash32 } from "@pq-ledger/crypto-ts";
+import {
+  checkpointPath,
+  initialRepoFiles,
+  sealFiles,
+  sealMessage,
+} from "./repo-files.ts";
 import { hasCode, vectorTestKeys } from "./test-support.ts";
 
 const keys = vectorTestKeys();
@@ -55,4 +61,24 @@ test("manifest without a key per algorithm is invalid_config", () => {
     () => filesOf({ version: 1, keys: [mldsa] }),
     hasCode("invalid_config"),
   );
+});
+
+test("seal files land in the UTC day dir of the seal time", () => {
+  const seal = {
+    fromSeq: 3,
+    toSeq: 4,
+    root: asHash32(new Uint8Array(32)),
+    note: NOTE,
+    entries: new TextEncoder().encode("d\ne\n"),
+    // 23:59:59.999 UTC: still the 29th wherever the worker runs
+    sealedAt: Date.UTC(2026, 10, 29, 23, 59, 59, 999),
+  };
+  const files = sealFiles(seal);
+  assert.deepEqual(
+    files.map(({ path }) => path),
+    ["entries/2026/11/29/3-4.jsonl", "checkpoints/5", "checkpoints/latest"],
+  );
+  assert.equal(files[0]?.content, seal.entries);
+  assert.equal(decoder.decode(files[1]?.content), NOTE);
+  assert.equal(sealMessage(seal), `seal 3-4 size=5 root=${"A".repeat(43)}=`);
 });

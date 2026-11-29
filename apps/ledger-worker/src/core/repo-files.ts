@@ -1,7 +1,9 @@
 import {
+  type Hash32,
   type KeysManifest,
   SIGNATURE_ALGORITHMS,
   activeKey,
+  toBase64,
   vkeyFileName,
 } from "@pq-ledger/crypto-ts";
 import { LedgerError } from "./errors.ts";
@@ -12,9 +14,11 @@ export const MAIN_REF = `refs/heads/${MAIN_BRANCH}`;
 export const LEDGER_BOT_NAME = "ledger-bot";
 
 const KEYS_DIR = "keys";
+const ENTRIES_DIR = "entries";
 const CHECKPOINTS_DIR = "checkpoints";
 const LATEST_CHECKPOINT = `${CHECKPOINTS_DIR}/latest`;
 const JSON_INDENT = 2;
+const ISO_DATE_LENGTH = "YYYY-MM-DD".length;
 
 const encoder = new TextEncoder();
 
@@ -24,6 +28,18 @@ export interface InitialRepo {
   readonly manifest: KeysManifest;
   // signed note of the size-0 checkpoint
   readonly checkpoint: string;
+}
+
+export interface SealContent {
+  readonly fromSeq: number;
+  readonly toSeq: number;
+  readonly root: Hash32;
+  // signed note of the checkpoint at size toSeq + 1
+  readonly note: string;
+  // JSONL of entries fromSeq..toSeq
+  readonly entries: Uint8Array;
+  // unix ms; names the entries day dir and is the commit time
+  readonly sealedAt: number;
 }
 
 export function checkpointPath(size: number): string {
@@ -50,6 +66,32 @@ export function initialRepoFiles(repo: InitialRepo): GitFile[] {
     textFile(checkpointPath(0), checkpoint),
     textFile(LATEST_CHECKPOINT, checkpoint),
   ];
+}
+
+export function sealFiles(seal: SealContent): GitFile[] {
+  const { fromSeq, toSeq, note, entries, sealedAt } = seal;
+  const range = `${String(fromSeq)}-${String(toSeq)}`;
+  return [
+    {
+      path: `${ENTRIES_DIR}/${utcDayDir(sealedAt)}/${range}.jsonl`,
+      content: entries,
+    },
+    textFile(checkpointPath(toSeq + 1), note),
+    textFile(LATEST_CHECKPOINT, note),
+  ];
+}
+
+export function sealMessage(seal: SealContent): string {
+  const { fromSeq, toSeq, root } = seal;
+  return `seal ${String(fromSeq)}-${String(toSeq)} size=${String(toSeq + 1)} root=${toBase64(root)}`;
+}
+
+// YYYY/MM/DD in UTC, so the path does not depend on the deployment's time zone
+function utcDayDir(ms: number): string {
+  return new Date(ms)
+    .toISOString()
+    .slice(0, ISO_DATE_LENGTH)
+    .replaceAll("-", "/");
 }
 
 function readme(entityId: string, origin: string): string {
