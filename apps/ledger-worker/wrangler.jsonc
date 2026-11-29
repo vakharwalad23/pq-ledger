@@ -66,5 +66,9 @@
     "ADMIN_WITNESS_EMAIL": "ledger@dhruvvakharwala.dev",
     "PAYLOAD_MODE": "full",
     "EVENT_TYPES": "",
+    "ALERT_EMAIL": "ledger@dhruvvakharwala.dev",
+    "ALERT_SEAL_FAILS": "3",
+    "ALERT_BACKLOG": "1000",
+    "SELF_CHECK_INTERVAL_MS": "86400000",
   },
 }

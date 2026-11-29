@@ -31,7 +31,13 @@ export type MetaKey =
   | "witness_due_at"
   | "last_witness_size"
   | "last_witness_at"
-  | "pending_seal";
+  | "pending_seal"
+  | "self_check_due_at"
+  | "self_check_faults"
+  | "seal_fail_streak"
+  | "sign_failed"
+  | "witness_failed"
+  | "active_alerts";
 
 export interface CheckpointRow {
   readonly size: number;
@@ -60,6 +66,7 @@ export interface LedgerStore {
   entries(fromSeq: number, toSeq: number): EntryRow[];
   leafHashes(size: number): Hash32[];
   latestCheckpointSize(): number;
+  checkpointCount(): number;
 }
 
 export interface AppendOptions {
@@ -140,6 +147,14 @@ export function readStatus(store: LedgerStore): LedgerStatus {
 export function numericMeta(store: LedgerStore, key: MetaKey): number | null {
   const value = store.meta(key);
   return value === null ? null : Number(value);
+}
+
+export function requireMeta(store: LedgerStore, key: MetaKey): string {
+  const value = store.meta(key);
+  if (value === null) {
+    throw new LedgerError("corrupt_state", `meta ${key} missing after init`);
+  }
+  return value;
 }
 
 export function readCheckpoint(
