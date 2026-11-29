@@ -9,7 +9,7 @@
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0 (S06); seal commits (planned) |
 | Repo provisioning | ledger-worker `service/provision`, `adapters/artifacts-repo`, `core/repo-files` | create-or-open repo, initial commit, adopt a crash-left initial commit | built (S06) |
 | Signing keys | ledger-worker `core/signing-keys`, `adapters/secrets-keys` | load `KEYS_JSON` + private JWKs, require signers = manifest active keys | built (S06) |
-| git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git` | git objects, tree rewrite on written paths, pack, receive-pack push, report-status | built; initial push wired via `init` (S06); seal wiring (planned) |
+| git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git`, `service/git-push`, `service/seal-push` | git objects, `buildCommit`, tree rewrite on written paths, pack, receive-pack push, report-status, HEAD-checked push with bounded retry, seal commit | built (S06): `init` push wired; `pushSeal` unwired until the seal alarm (planned, 6b) |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned) |
 | crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `Receipt` type | built |
@@ -55,7 +55,7 @@ Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no 
 App -> SDK -> Worker (HMAC) -> LedgerDO.append -> canonical JSON -> leaf hash -> `transactionSync`: pin entity, dedupe `event_id`, seq = size, insert, frontier -> receipt (Worker and SDK legs planned)
 
 ### Seal
-Alarm -> root -> checkpoint -> sign ML-DSA-65 + Ed25519 -> JSONL + checkpoint -> `readTree` dirs on written paths -> new blobs/trees + commit -> receive-pack push (old oid = `head_sha`) -> mark sealed
+Alarm -> root -> checkpoint -> sign ML-DSA-65 + Ed25519 -> JSONL (planned, 6b) -> `pushSeal`: `entries/<UTC day of sealedAt>/<from>-<to>.jsonl` + `checkpoints/<size>` + `checkpoints/latest` -> `readTree` dirs on written paths from `head_tree` -> new blobs/trees + commit (time = sealedAt) -> per attempt: HEAD = ours ? done : HEAD != `head_sha` ? reject : receive-pack push (old oid = `head_sha`) -> new head -> mark sealed (planned, 6b)
 
 ### Witness
 Daily alarm -> email latest checkpoint -> optional external cosign -> store cosig
@@ -110,6 +110,10 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | Ref update old oid = stored head, never force | server compare-and-swap: moved head -> `ng refs/heads/main <reason>` (prod `stale ref`, git `incorrect old value provided`); match on `ng`, never the reason; fast-forward only |
 | Missing base tree fails the seal | treating it as empty would drop committed files |
 | Commit timestamp fixed before push | commit SHA deterministic, so a retry can check whether HEAD already equals it |
+| Seal commit = f(head, note, entries, sealedAt) only; caller reuses the same seal on retry | idempotent on toSeq; 6b must persist the pending seal (note, sealedAt) before pushing so alarm retries rebuild the same SHA |
+| HEAD read before every push attempt | equal to ours -> done (covers a landed push with a lost reply); not ours and not expected -> `git_push_rejected`, no retry, no push |
+| 3 push attempts, backoff 250 ms then 500 ms; any `ng`, HTTP or thrown error retried | short blips absorbed in-call; longer outages left to the seal alarm's retry |
+| Entries day dir from the UTC date of `sealedAt` | path independent of deployment time zone |
 | Flat `checkpoints/` dir rewritten every seal | O(checkpoint count) tree bytes per push; shard by size prefix if it hurts |
 | Leaf = `leafHash(UTF-8(canonicalJson(event)))`, event only | `hash_only` apps recompute it from their own copy; seq bound by tree position; `received_at` stored, not hashed |
 | Retries dedupe on `event_id` | same content returns the receipt first issued; different content -> `event_id_conflict` |
@@ -124,7 +128,7 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | Signers must equal the manifest's active keys (name + key id), else `key_mismatch` | a checkpoint must verify against the keys published in the repo |
 | entity_id charset = Artifacts repo-name charset (`[A-Za-z0-9._-]+`), enforced in append and `init` | every ledger can get a repo `entity-<id>` |
 | `init` adopts an existing HEAD only if it is a root commit whose `checkpoints/0` is this origin's empty checkpoint signed by every active key; else `corrupt_state` | covers a crash between push and meta write; never adopts foreign history |
-| No lock on concurrent `init`; server compare-and-swap rejects the second push (`git_push_rejected`) | retry is idempotent once one push is recorded |
+| No lock on concurrent `init`; the loser sees a moved HEAD (or `ng`) and fails `git_push_rejected` | retry is idempotent once one push is recorded |
 | `init` on a recorded ledger only updates `witness_email` | idempotent upsert; no network, no secret reads |
 | Secrets read only when a checkpoint is signed or verified | recorded-ledger `init` touches no secrets |
 | `checkpoints/latest` written from the first commit | readers never special-case an unsealed repo |

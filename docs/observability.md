@@ -25,8 +25,8 @@ LedgerDO logs one event per successful RPC; failed RPCs throw and are logged onc
 | seal_start | do | info | entity_id, from_seq, to_seq | (planned) |
 | seal_ok | do | info | entity_id, size, root, duration_ms | (planned) |
 | sign_fail | do | error | entity_id, size, error_code | (planned) |
-| push_ok | git | info | entity_id, commit_sha, to_seq, duration_ms | (planned) |
-| push_fail | git | error | entity_id, to_seq, attempt, error | (planned) |
+| push_ok | git | info | request_id, entity_id, commit_sha, to_seq (seal only), attempt, duration_ms | built (`init` logs it; seal alarm planned) |
+| push_fail | git | error | request_id, entity_id, commit_sha, to_seq (seal only), attempt, error_code, error | built; one per failed attempt, final failure also thrown |
 | witness_sent | email | info | entity_id, size, email_hash | (planned) |
 | witness_fail | email | warn | entity_id, size, error | (planned) |
 | cosign_ok | witness | info | entity_id, size, witness | (planned) |
