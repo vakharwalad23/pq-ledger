@@ -6,7 +6,7 @@ See `.claude/rules/logging.md` for required fields.
 
 ## Event catalog
 
-CLI tools (keygen) log JSON lines to stderr; `request_id` is a per-run UUID.
+CLI tools (keygen, ledger-verify) log JSON lines to stderr; `request_id` is per run (keygen UUID, ledger-verify `crypto/rand.Text`); ledger-verify writes its report to stdout and never logs the token.
 Worker and LedgerDO log one JSON object per line via `apps/ledger-worker/src/logger.ts` (console method = level).
 LedgerDO logs one event per successful RPC; failed RPCs throw and are logged once by the Worker in `request_out` (`error_code`, `error`).
 Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one `auth_fail` (warn), not an error on `request_out`.
@@ -40,7 +40,9 @@ Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one 
 | keys_generated | keygen | info | request_id, key_name, key_ids, out | built |
 | key_rotated | keygen | info | request_id, alg, old_key_id, new_key_id | built |
 | keygen_fail | keygen | error | request_id, error_code, error | built |
-| verify_result | verify | info | repo, size, result, first_bad_seq | (planned) |
+| verify_result | verify | info | request_id, command (`check`/`compare`/`payloads`/`inclusion`), repo, size, result (`intact`/`tampered`), seq (inclusion), first_bad_seq (tampered), duration_ms | built (S10) |
+| verify_fail | verify | error | request_id, command, error_code (`invalid_args`/`read_failed`/`invalid_keys`/`invalid_checkpoint`/`invalid_proof`/`invalid_export`/`git_failed`/`internal_error`), error, duration_ms | built (S10); exit 2 |
+| clone_ok | verify | info | request_id, command (`clone`), remote (userinfo redacted), repo, commit_sha, duration_ms | built (S10) |
 
 ## Metrics
 
