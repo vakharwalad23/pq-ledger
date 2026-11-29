@@ -428,3 +428,4 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | github.com/cloudflare/circl | new use | v1.6.5 | `mldsa44` verify for witness cosignatures (S14) |
 | 2026-11-29 | webcrypto_modern_algorithms | new use | opt-in | ML-DSA-44 verify for witness cosignatures (S14) |
 | 2026-11-29 | var EXTERNAL_WITNESSES | added | - -> `""` (off) | JSON list of C2SP tlog witnesses `{ url, vkey }` (S14) |
+| 2026-11-29 | prod environment | removed | v1.0.0 -> - | Worker, custom domain, DO data, Artifacts repos, Secrets Store secrets and `ledger@` routing rule deleted after live tests; empty Artifacts namespace `ledger` and Email Sending kept |

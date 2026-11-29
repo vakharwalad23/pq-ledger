@@ -33,6 +33,8 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 
 ## Bindings (apps/ledger-worker/wrangler.jsonc)
 
+Prod torn down 2026-11-29: no binding below has a live resource; Status = last deployed state.
+
 | Binding | Type | Target | Status |
 |---|---|---|---|
 | observability | Workers Logs | `enabled: true` | deployed (S11, version `18b9c0b3`, 2026-11-29) |
@@ -51,7 +53,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 
 | What | Value |
 |---|---|
-| API base | `https://ledger.dhruvvakharwala.dev` (custom domain; `workers_dev` off) |
+| API base | `https://ledger.dhruvvakharwala.dev` (custom domain; `workers_dev` off; torn down 2026-11-29) |
 | Repo remote | `https://<account_id>.artifacts.cloudflare.net/git/ledger/<repo>.git` (confirmed; new repo has no commits) |
 
 ## HTTP API (v1)
