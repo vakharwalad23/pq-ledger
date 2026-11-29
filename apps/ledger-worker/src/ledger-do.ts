@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   type ConsistencyProof,
   type InclusionProof,
+  type InitResult,
   type Receipt,
   toBase64,
 } from "@pq-ledger/crypto-ts";
@@ -30,11 +31,7 @@ import {
   readReceipt,
   readStatus,
 } from "./service/ledger.ts";
-import {
-  type InitResult,
-  type ProvisionDeps,
-  provisionLedger,
-} from "./service/provision.ts";
+import { type ProvisionDeps, provisionLedger } from "./service/provision.ts";
 import {
   type PreparedSeal,
   type SealDeps,

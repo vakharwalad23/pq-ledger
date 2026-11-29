@@ -26,3 +26,11 @@ export interface ConsistencyProof {
   // RFC 9162 consistency path, standard base64
   readonly proof: readonly string[];
 }
+
+export interface InitResult {
+  // entity-<entity_id>
+  readonly repo: string;
+  // latest signed checkpoint size
+  readonly size: number;
+  readonly head_sha: string;
+}

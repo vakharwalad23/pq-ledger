@@ -3,6 +3,7 @@ export { canonicalJson, type JsonValue } from "./canonical-json.ts";
 export {
   type ConsistencyProof,
   type InclusionProof,
+  type InitResult,
   type Receipt,
 } from "./contract.ts";
 export {

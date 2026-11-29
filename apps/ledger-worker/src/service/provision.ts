@@ -1,4 +1,5 @@
 import {
+  type InitResult,
   encodeCheckpoint,
   merkleRoot,
   parseCheckpoint,
@@ -34,12 +35,6 @@ export interface ProvisionDeps extends PushDeps {
   readonly originPrefix: string;
   readonly author: GitIdentity;
   readonly witnessSchedule: WitnessSchedule;
-}
-
-export interface InitResult {
-  readonly repo: string;
-  readonly size: number;
-  readonly head_sha: string;
 }
 
 interface ProvisionResult {
