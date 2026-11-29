@@ -9,7 +9,7 @@ const MAX_AUDIT_TOKEN_TTL_S = 7 * DEFAULT_AUDIT_TOKEN_TTL_S;
 
 type TokenEntryType = "token_issued" | "token_revoked";
 
-export interface AdminLedger {
+interface AdminLedger {
   init(
     entityId: string,
     witnessEmail: string,
@@ -32,7 +32,7 @@ export interface AuditToken {
   readonly expires_at: string;
 }
 
-export interface AuditTokenInfo {
+interface AuditTokenInfo {
   readonly token_id: string;
   readonly state: "active" | "expired" | "revoked";
   readonly created_at: string;

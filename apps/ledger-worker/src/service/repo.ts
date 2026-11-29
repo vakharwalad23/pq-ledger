@@ -25,7 +25,7 @@ export interface RepoHost {
   get(name: string): Promise<LedgerRepo>;
 }
 
-export interface IssuedToken {
+interface IssuedToken {
   readonly id: string;
   readonly plaintext: string;
   readonly expiresAt: string;

@@ -30,7 +30,7 @@ const STATUS_BY_CODE: Readonly<Record<string, number>> = {
 };
 
 // codes from LedgerError, CryptoError and ArtifactsError; anything unmapped is ours to fix
-export function statusFor(code: string): number {
+function statusFor(code: string): number {
   return STATUS_BY_CODE[code] ?? INTERNAL_ERROR;
 }
 
