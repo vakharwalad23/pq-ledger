@@ -45,6 +45,7 @@ All files in `.claude/rules/` apply to every task:
 - One build step per session, on its own branch from `dev`.
 - Start: `/start-step <n>`. End: `/finish-step`.
 - State lives in the repo (plan status + docs), never only in chat.
+- Plan cycle: when every step is `done` and released, `plan/build-plan.md` becomes the single line `Nothing is in the build pipeline right now.`; the next cycle replaces it with a fresh plan.
 
 ## Branches
 
