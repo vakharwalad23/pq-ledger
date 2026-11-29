@@ -34,7 +34,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 
 | Binding | Type | Target | Status |
 |---|---|---|---|
-| observability | Workers Logs | `enabled: true` | added (S11, not deployed) |
+| observability | Workers Logs | `enabled: true` | deployed (S11, version `18b9c0b3`, 2026-11-29) |
 | LEDGER | Durable Object | `LedgerDO`, SQLite, migration `v1` | deployed |
 | ARTIFACTS | Artifacts | namespace `ledger` | deployed, namespace exists (0 repos) |
 | ENTITY_RATE_LIMIT | Rate Limiting | `namespace_id` `1001`, simple 100 / 10 s | deployed (v0.2.0) |
@@ -44,7 +44,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | KEYS_JSON | Secrets Store | `default_secrets_store` / `KEYS_JSON` (keygen `keys/keys.json`) | deployed; prod secret created (v0.1.0) |
 | API_HMAC_SECRET | Secrets Store | `default_secrets_store` / `API_HMAC_SECRET` | deployed |
 | ADMIN_TOKEN | Secrets Store | `default_secrets_store` / `ADMIN_TOKEN` | deployed |
-| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR` (0-23), `WITNESS_TZ` (IANA), `WITNESS_FROM`, `VERIFY_URL`, `ADMIN_WITNESS_EMAIL`, `PAYLOAD_MODE`, `EVENT_TYPES` (comma list, empty = any), `MAX_BATCH` (also the batch route cap), `ALERT_EMAIL`, `ALERT_SEAL_FAILS`, `ALERT_BACKLOG`, `SELF_CHECK_INTERVAL_MS` | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), `WITNESS_FROM`, `VERIFY_URL` added (S07), `ADMIN_WITNESS_EMAIL` added (S08), all deployed with v0.2.0 (version `bc96d8a2`, 2026-11-29); `ALERT_*`, `SELF_CHECK_INTERVAL_MS` added (S11, not deployed); Worker returns 500 `invalid_config` if `ADMIN_WITNESS_EMAIL` is not an address or `MAX_BATCH` not a positive integer |
+| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR` (0-23), `WITNESS_TZ` (IANA), `WITNESS_FROM`, `VERIFY_URL`, `ADMIN_WITNESS_EMAIL`, `PAYLOAD_MODE`, `EVENT_TYPES` (comma list, empty = any), `MAX_BATCH` (also the batch route cap), `ALERT_EMAIL`, `ALERT_SEAL_FAILS`, `ALERT_BACKLOG`, `SELF_CHECK_INTERVAL_MS` | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), `WITNESS_FROM`, `VERIFY_URL` added (S07), `ADMIN_WITNESS_EMAIL` added (S08), all deployed with v0.2.0 (version `bc96d8a2`, 2026-11-29); `ALERT_*`, `SELF_CHECK_INTERVAL_MS` added (S11) and deployed (version `18b9c0b3`, 2026-11-29; `smoke-v020` and `_admin` status 200 after deploy); Worker returns 500 `invalid_config` if `ADMIN_WITNESS_EMAIL` is not an address or `MAX_BATCH` not a positive integer |
 
 ## Endpoints
 
