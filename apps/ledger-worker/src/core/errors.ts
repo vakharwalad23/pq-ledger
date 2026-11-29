@@ -3,6 +3,7 @@ type LedgerErrorCode =
   | "invalid_git_report"
   | "missing_git_tree"
   | "git_push_http"
+  | "git_push_rejected"
   | "invalid_config"
   | "key_mismatch"
   | "invalid_event"

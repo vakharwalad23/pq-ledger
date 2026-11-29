@@ -23,10 +23,23 @@ export interface EntryRow {
   readonly prevSize: number;
 }
 
+export type MetaKey = "repo_name" | "head_sha" | "head_tree" | "witness_email";
+
+export interface CheckpointRow {
+  readonly size: number;
+  readonly root: Hash32;
+  readonly note: string;
+  readonly commitSha: string;
+  readonly createdAt: number;
+}
+
 export interface LedgerStore {
   transaction<T>(fn: () => T): T;
   entityId(): string | null;
   setEntityId(entityId: string): void;
+  meta(key: MetaKey): string | null;
+  setMeta(key: MetaKey, value: string): void;
+  insertCheckpoint(checkpoint: CheckpointRow): void;
   frontier(): Frontier;
   // frontier is the stored one plus this entry's leaf
   appendEntry(entry: EntryRow, frontier: Frontier): void;
@@ -62,7 +75,7 @@ export function appendEvents(
     const receivedAt = options.now();
     let frontier = store.frontier();
     return [first, ...rest].map((event) => {
-      checkEntity(entityId, event);
+      checkEntity(entityId, event.entityId);
       const existing = store.entryByEventId(event.eventId);
       if (existing !== null) {
         return {
@@ -125,18 +138,18 @@ export function readConsistencyProof(
 }
 
 // one DO serves one entity; the first write pins it so a misrouted event cannot land here
-function pinEntity(store: LedgerStore, entityId: string): string {
+export function pinEntity(store: LedgerStore, entityId: string): string {
   const pinned = store.entityId();
   if (pinned !== null) return pinned;
   store.setEntityId(entityId);
   return entityId;
 }
 
-function checkEntity(entityId: string, event: CanonicalEvent): void {
-  if (event.entityId !== entityId) {
+export function checkEntity(pinned: string, entityId: string): void {
+  if (entityId !== pinned) {
     throw new LedgerError(
       "entity_mismatch",
-      `event for ${event.entityId} sent to ledger ${entityId}`,
+      `request for ${entityId} sent to ledger ${pinned}`,
     );
   }
 }

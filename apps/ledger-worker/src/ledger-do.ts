@@ -4,11 +4,14 @@ import type {
   InclusionProof,
   Receipt,
 } from "@pq-ledger/crypto-ts";
+import { artifactsRepoHost } from "./adapters/artifacts-repo.ts";
+import { loadSigningKeys } from "./adapters/secrets-keys.ts";
 import { createSchema, sqlLedgerStore } from "./adapters/sql-store.ts";
 import { parsePayloadMode } from "./config.ts";
 import { LedgerError } from "./core/errors.ts";
 import type { LedgerEvent } from "./core/event.ts";
-import { log } from "./logger.ts";
+import { LEDGER_BOT_NAME } from "./core/repo-files.ts";
+import { emailHash, log } from "./logger.ts";
 import {
   type AppendOptions,
   type LedgerStore,
@@ -17,24 +20,63 @@ import {
   readInclusionProof,
   readReceipt,
 } from "./service/ledger.ts";
+import {
+  type InitResult,
+  type ProvisionDeps,
+  provisionLedger,
+} from "./service/provision.ts";
 
 const COMPONENT = "do";
 
 export class LedgerDO extends DurableObject<Env> {
   readonly #store: LedgerStore;
   readonly #appendOptions: AppendOptions;
+  readonly #provisionDeps: ProvisionDeps;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    const now = (): number => Date.now();
     this.#store = sqlLedgerStore(ctx.storage);
     this.#appendOptions = {
       payloadMode: parsePayloadMode(env.PAYLOAD_MODE),
-      now: () => Date.now(),
+      now,
+    };
+    this.#provisionDeps = {
+      store: this.#store,
+      host: artifactsRepoHost(env.ARTIFACTS),
+      loadKeys: () => loadSigningKeys(env),
+      originPrefix: env.ORIGIN_PREFIX,
+      author: { name: LEDGER_BOT_NAME, email: env.GIT_AUTHOR_EMAIL },
+      now,
     };
     void ctx.blockConcurrencyWhile(() => {
       createSchema(ctx.storage.sql);
       return Promise.resolve();
     });
+  }
+
+  async init(
+    entityId: string,
+    witnessEmail: string,
+    requestId: string,
+  ): Promise<InitResult> {
+    const started = Date.now();
+    const { info, outcome } = await provisionLedger(
+      this.#provisionDeps,
+      entityId,
+      witnessEmail,
+    );
+    log("info", "init", {
+      component: COMPONENT,
+      request_id: requestId,
+      entity_id: entityId,
+      repo: info.repo,
+      commit_sha: info.head_sha,
+      outcome,
+      email_hash: emailHash(witnessEmail),
+      duration_ms: Date.now() - started,
+    });
+    return info;
   }
 
   append(event: LedgerEvent, requestId: string): Receipt {

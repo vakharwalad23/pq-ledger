@@ -1,6 +1,6 @@
 import { type Frontier, type Hash32, asHash32 } from "@pq-ledger/crypto-ts";
 import { LedgerError } from "../core/errors.ts";
-import type { EntryRow, LedgerStore } from "../service/ledger.ts";
+import type { EntryRow, LedgerStore, MetaKey } from "../service/ledger.ts";
 
 // no `sealed` column: seq < meta.last_sealed_size means sealed, so entries are never updated
 const SCHEMA = `
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `;
 
-const ENTITY_ID_KEY = "entity_id";
+const ENTITY_ID_KEY = "entity_id" as const;
 const ENTRY_COLUMNS =
   "seq, event_id, leaf_hash, payload, received_at, prev_size";
 
@@ -67,22 +67,39 @@ export function sqlLedgerStore(storage: DurableObjectStorage): LedgerStore {
     return record === undefined ? null : toEntryRow(record);
   };
 
+  const readMeta = (key: MetaKey | typeof ENTITY_ID_KEY): string | null => {
+    const [record] = sql
+      .exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)
+      .toArray();
+    return record?.value ?? null;
+  };
+
   return {
     transaction: (fn) => storage.transactionSync(fn),
-    entityId: () => {
-      const [record] = sql
-        .exec<{ value: string }>(
-          "SELECT value FROM meta WHERE key = ?",
-          ENTITY_ID_KEY,
-        )
-        .toArray();
-      return record?.value ?? null;
-    },
+    entityId: () => readMeta(ENTITY_ID_KEY),
     setEntityId: (entityId) => {
       sql.exec(
         "INSERT INTO meta (key, value) VALUES (?, ?)",
         ENTITY_ID_KEY,
         entityId,
+      );
+    },
+    meta: readMeta,
+    setMeta: (key, value) => {
+      sql.exec(
+        "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        key,
+        value,
+      );
+    },
+    insertCheckpoint: (checkpoint) => {
+      sql.exec(
+        "INSERT INTO checkpoints (size, root, note, commit_sha, created_at) VALUES (?, ?, ?, ?, ?)",
+        checkpoint.size,
+        checkpoint.root,
+        checkpoint.note,
+        checkpoint.commitSha,
+        checkpoint.createdAt,
       );
     },
     frontier: () => ({
