@@ -148,6 +148,15 @@ func (c *Client) GetInclusionProof(ctx context.Context, entityID string, seq, si
 	return out, err
 }
 
+// ResendWitness emails the latest checkpoint to the witness address now and returns its size; a retried call can send it twice.
+func (c *Client) ResendWitness(ctx context.Context, entityID string) (uint64, error) {
+	var out struct {
+		Size uint64 `json:"size"`
+	}
+	err := c.doJSON(ctx, http.MethodPost, entityPath(entityID)+"/witness:resend", nil, &out, requireFields(resendFields()))
+	return out.Size, err
+}
+
 func (c *Client) envelope(entityID string, e Event) (Event, error) {
 	if e.EntityID == "" {
 		e.EntityID = entityID

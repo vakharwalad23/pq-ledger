@@ -166,6 +166,7 @@ func TestRoutesAndResponses(t *testing.T) {
 		jsonReply(t, 200, map[string]any{"receipts": []crypto.Receipt{testReceipt, second}}),
 		reply{status: 200, body: note},
 		jsonReply(t, 200, proof),
+		jsonReply(t, 200, map[string]int{"size": 8}),
 	)
 	c := newClient(t, s, "")
 	ctx := context.Background()
@@ -187,11 +188,15 @@ func TestRoutesAndResponses(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(gotProof, proof) {
 		t.Errorf("proof %+v, %v", gotProof, err)
 	}
+	if size, err := c.ResendWitness(ctx, "acct.42"); err != nil || size != 8 {
+		t.Errorf("resend %d, %v", size, err)
+	}
 	want := []string{
 		"POST /v1/entities/acct.42/init",
 		"POST /v1/entities/acct.42/events:batch",
 		"GET /v1/entities/acct.42/checkpoint",
 		"GET /v1/entities/acct.42/proof/inclusion?seq=3&size=8",
+		"POST /v1/entities/acct.42/witness:resend",
 	}
 	sent := s.requests()
 	for i, r := range sent {
@@ -310,7 +315,8 @@ func TestMissingResponseFields(t *testing.T) {
 			_, err := c.AppendBatch(ctx, "e1", []Event{testEvent()})
 			return err
 		},
-		"proof": func(c *Client) error { _, err := c.GetInclusionProof(ctx, "e1", 0, 1); return err },
+		"proof":  func(c *Client) error { _, err := c.GetInclusionProof(ctx, "e1", 0, 1); return err },
+		"resend": func(c *Client) error { _, err := c.ResendWitness(ctx, "e1"); return err },
 	}
 	const receipt = `"entity_id":"e1","seq":0,"leaf_hash":"AA==","received_at":1`
 	tests := []struct {
@@ -328,6 +334,8 @@ func TestMissingResponseFields(t *testing.T) {
 		{"batch", `{"receipts":[{` + receipt + `,"prev_size":0}]}`, true},
 		{"proof", `{"entity_id":"e1","seq":0,"size":1,"leaf_hash":"AA=="}`, false},
 		{"proof", `{"entity_id":"e1","seq":0,"size":1,"leaf_hash":"AA==","proof":[]}`, true},
+		{"resend", `{}`, false},
+		{"resend", `{"size":0}`, true},
 	}
 	for _, tt := range tests {
 		s := newStub(t, reply{status: 200, body: tt.body})
