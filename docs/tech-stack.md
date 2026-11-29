@@ -37,10 +37,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
 | Used in | apps/ledger-worker, go/cmd/ledger-verify (planned) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
-| How used | binding `ARTIFACTS`: create/get/createToken/readTree/log/readFile; writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token |
+| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees (planned); writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29 |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`) |
 | Added | 2026-11-28 |
 
 ### Email Service
@@ -63,10 +63,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | `secrets_store_secrets` bindings |
 | Used in | apps/ledger-worker |
 | Why | signing keys and HMAC secret off code and DO storage |
-| How used | one binding per secret, `await env.X.get()` at call time; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
+| How used | one binding per secret, `await env.X.get()` at call time; `KEYS_JSON` holds keygen `keys/keys.json` next to the two private JWKs; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
 | Alternatives considered | wrangler secrets |
 | What breaks if changed | signing, auth |
-| Status | open beta; 64 KB per secret, 100 secrets and 1 store per account (`default_secrets_store`) |
+| Status | open beta; 64 KB per secret, 100 secrets and 1 store per account (`default_secrets_store`); 5 bindings; prod `KEYS_JSON` secret not yet created |
 | Added | 2026-11-28 |
 
 ### Compat flag: webcrypto_modern_algorithms
@@ -156,7 +156,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | 6.0.3 |
 | Used in | all TS packages (`tsconfig.base.json`) |
 | Why | strict typing; `erasableSyntaxOnly` so Node can strip types |
-| How used | `tsc` (noEmit) per package |
+| How used | `tsc` (noEmit) per package; ledger-worker sets `resolveJsonModule` so tests import `testdata/vectors/*.json` |
 | Alternatives considered | 7.0.2 (typescript-eslint supports `<6.1` only) |
 | What breaks if changed | typescript-eslint peer range |
 | Status | GA |
@@ -221,9 +221,9 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | 1.10.0 (miniflare 5.20261127.0-beta, same as wrangler 4.169.0) |
 | Used in | apps/ledger-worker DO tests |
 | Why | runs LedgerDO in workerd with real SQLite, `transactionSync` and RPC |
-| How used | `cloudflareTest({ wrangler: { configPath } })` loads the full wrangler config; `env` from `cloudflare:workers`, `runInDurableObject` from `cloudflare:test`; types via `@cloudflare/vitest-plugin/types` |
+| How used | `cloudflareTest({ wrangler: { configPath }, miniflare: { bindings: { KEY_NAME } } })` loads the full wrangler config, `KEY_NAME` overridden with the `signed-note.json` test key name; `env` from `cloudflare:workers`, `runInDurableObject` from `cloudflare:test`; types via `@cloudflare/vitest-plugin/types`; local secrets seeded through miniflare's `SecretsStoreSecret::admin_api` binding method |
 | Alternatives considered | `@cloudflare/vitest-pool-workers` 0.23.0 (deprecated rename, bundles wrangler 4.124 / older miniflare); `node:sqlite` shim (not workerd) |
-| What breaks if changed | DO tests; wrap RPC calls in `Promise.resolve` before `expect().rejects`, or property reads on the `RpcPromise` proxy start pipelined calls whose rejections fail the run as unhandled |
+| What breaks if changed | DO tests; wrap RPC calls in `Promise.resolve` before `expect().rejects`, or property reads on the `RpcPromise` proxy start pipelined calls whose rejections fail the run as unhandled; the secrets admin method is miniflare-internal and may be renamed |
 | Status | GA (miniflare dependency is a beta build) |
 | Added | 2026-11-29 |
 
@@ -313,3 +313,8 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | vitest | added | - -> 4.1.12 | worker DO tests |
 | 2026-11-29 | @cloudflare/vitest-plugin | added | - -> 1.10.0 | DO tests in workerd |
 | 2026-11-29 | @pq-ledger/crypto-ts | new use | workspace | ledger-worker imports crypto-ts (LedgerDO append, proofs) |
+| 2026-11-29 | Secrets Store | upgraded | 4 -> 5 bindings | `KEYS_JSON` manifest for `init` |
+| 2026-11-29 | Artifacts | new use | binding | `init`: create/get/revokeToken/info/log/readFile/createToken |
+| 2026-11-29 | var GIT_AUTHOR_EMAIL | added | - -> `ledger@dhruvvakharwala.dev` | ledger-bot commit author email |
+| 2026-11-29 | TypeScript | config | resolveJsonModule on (ledger-worker) | tests import shared vectors |
+| 2026-11-29 | @cloudflare/vitest-plugin | config | KEY_NAME override, local secrets seeding | DO-level `init` test |
