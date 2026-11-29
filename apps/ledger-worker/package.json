@@ -10,6 +10,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.10.0",
+    "@pq-ledger/sdk-ts": "workspace:*",
     "vitest": "4.1.12",
     "wrangler": "4.169.0"
   },

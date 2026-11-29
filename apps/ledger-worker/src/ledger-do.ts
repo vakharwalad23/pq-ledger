@@ -2,13 +2,18 @@ import { DurableObject } from "cloudflare:workers";
 import {
   type ConsistencyProof,
   type InclusionProof,
+  type InitResult,
   type Receipt,
   toBase64,
 } from "@pq-ledger/crypto-ts";
 import { artifactsRepoHost } from "./adapters/artifacts-repo.ts";
 import { loadSigningKeys } from "./adapters/secrets-keys.ts";
 import { createSchema, sqlLedgerStore } from "./adapters/sql-store.ts";
-import { parsePayloadMode, parsePositiveInt } from "./config.ts";
+import {
+  parsePayloadMode,
+  parsePositiveInt,
+  parseWitnessSchedule,
+} from "./config.ts";
 import { LedgerError, describeError } from "./core/errors.ts";
 import type { LedgerEvent } from "./core/event.ts";
 import { LEDGER_BOT_NAME } from "./core/repo-files.ts";
@@ -26,11 +31,7 @@ import {
   readReceipt,
   readStatus,
 } from "./service/ledger.ts";
-import {
-  type InitResult,
-  type ProvisionDeps,
-  provisionLedger,
-} from "./service/provision.ts";
+import { type ProvisionDeps, provisionLedger } from "./service/provision.ts";
 import {
   type PreparedSeal,
   type SealDeps,
@@ -38,16 +39,25 @@ import {
   pushPreparedSeal,
   sealableCount,
 } from "./service/seal.ts";
+import {
+  type WitnessDeps,
+  type WitnessSent,
+  claimWitnessRun,
+  sendCheckpoint,
+  updateWitnessEmail,
+  witnessDueAt,
+} from "./service/witness.ts";
 
 const COMPONENT = "do" as const;
 const GIT_COMPONENT = "git" as const;
+const EMAIL_COMPONENT = "email" as const;
 // ponytail: fixed retry after a failed seal; exponential with a failure counter if outages run long
 const SEAL_RETRY_MS = 60_000;
 
 export class LedgerDO extends DurableObject<Env> {
   readonly #store: LedgerStore;
   readonly #appendOptions: AppendOptions;
-  readonly #deps: ProvisionDeps & SealDeps;
+  readonly #deps: ProvisionDeps & SealDeps & WitnessDeps;
   readonly #sealPolicy: SealPolicy;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -68,6 +78,14 @@ export class LedgerDO extends DurableObject<Env> {
       loadKeys: () => loadSigningKeys(env),
       originPrefix: env.ORIGIN_PREFIX,
       author: { name: LEDGER_BOT_NAME, email: env.GIT_AUTHOR_EMAIL },
+      witnessSchedule: parseWitnessSchedule(
+        env.WITNESS_EMAIL_HOUR,
+        env.WITNESS_TZ,
+      ),
+      verifyUrl: env.VERIFY_URL,
+      sendEmail: async (message) => {
+        await env.EMAIL.send({ from: env.WITNESS_FROM, ...message });
+      },
       now,
       sleep: (ms) => scheduler.wait(ms),
     };
@@ -99,7 +117,7 @@ export class LedgerDO extends DurableObject<Env> {
       email_hash: emailHash(witnessEmail),
       duration_ms: Date.now() - started,
     });
-    await this.#scheduleSeal();
+    await this.#scheduleAlarm();
     return info;
   }
 
@@ -116,7 +134,7 @@ export class LedgerDO extends DurableObject<Env> {
       seq: receipt.seq,
       event_id: event.event_id,
     });
-    await this.#scheduleSeal();
+    await this.#scheduleAlarm();
     return receipt;
   }
 
@@ -135,7 +153,7 @@ export class LedgerDO extends DurableObject<Env> {
       from_seq: added[0]?.receipt.seq,
       to_seq: added.at(-1)?.receipt.seq,
     });
-    await this.#scheduleSeal();
+    await this.#scheduleAlarm();
     return results.map(({ receipt }) => receipt);
   }
 
@@ -208,38 +226,66 @@ export class LedgerDO extends DurableObject<Env> {
     return status;
   }
 
-  // never throws: a thrown alarm is retried only a few times, then dropped with entries left unsealed
+  async setWitnessEmail(email: string, requestId: string): Promise<void> {
+    const changed = updateWitnessEmail(this.#deps, email);
+    log("info", "witness_email_set", {
+      component: COMPONENT,
+      request_id: requestId,
+      entity_id: this.#store.entityId(),
+      email_hash: emailHash(email),
+      changed,
+    });
+    await this.#scheduleAlarm();
+  }
+
+  // sends now, outside the daily schedule; a failure is thrown to the caller, nothing is retried
+  async resendWitness(requestId: string): Promise<{ size: number }> {
+    const checkpoint = readCheckpoint(this.#store, null);
+    const sent = await sendCheckpoint(this.#deps, checkpoint);
+    this.#logWitnessSent(requestId, sent, "resend");
+    return { size: sent.size };
+  }
+
+  // jobs catch their own errors: a thrown alarm is retried only a few times, then dropped
   override async alarm(): Promise<void> {
     const requestId = crypto.randomUUID();
+    const sealRetryAt = await this.#runSeal(requestId);
+    // after the seal, so the witness gets the newest checkpoint
+    await this.#runWitness(requestId);
+    const at = this.#nextAlarmAt(sealRetryAt);
+    if (at !== null) await this.ctx.storage.setAlarm(at);
+  }
+
+  // null on success or nothing to seal; else when to retry
+  async #runSeal(requestId: string): Promise<number | null> {
     const entityId = this.#store.entityId();
     const started = Date.now();
     let prepared: PreparedSeal | null = null;
     try {
       prepared = await prepareSeal(this.#deps);
-      if (prepared !== null) {
-        const { fromSeq, toSeq, root } = prepared.seal;
-        const fields = {
-          component: COMPONENT,
-          request_id: requestId,
-          entity_id: entityId,
-          from_seq: fromSeq,
-          to_seq: toSeq,
-        };
-        log("info", "seal_start", fields);
-        const head = await pushPreparedSeal(
-          this.#deps,
-          prepared,
-          gitLog(requestId, entityId),
-        );
-        log("info", "seal_ok", {
-          ...fields,
-          size: toSeq + 1,
-          root: toBase64(root),
-          commit_sha: head.commit,
-          duration_ms: Date.now() - started,
-        });
-      }
-      await this.#scheduleSeal();
+      if (prepared === null) return null;
+      const { fromSeq, toSeq, root } = prepared.seal;
+      const fields = {
+        component: COMPONENT,
+        request_id: requestId,
+        entity_id: entityId,
+        from_seq: fromSeq,
+        to_seq: toSeq,
+      };
+      log("info", "seal_start", fields);
+      const head = await pushPreparedSeal(
+        this.#deps,
+        prepared,
+        gitLog(requestId, entityId),
+      );
+      log("info", "seal_ok", {
+        ...fields,
+        size: toSeq + 1,
+        root: toBase64(root),
+        commit_sha: head.commit,
+        duration_ms: Date.now() - started,
+      });
+      return null;
     } catch (err) {
       log("error", "seal_fail", {
         component: COMPONENT,
@@ -250,17 +296,57 @@ export class LedgerDO extends DurableObject<Env> {
         retry_in_ms: SEAL_RETRY_MS,
         ...describeError(err),
       });
-      await this.ctx.storage.setAlarm(Date.now() + SEAL_RETRY_MS);
+      return Date.now() + SEAL_RETRY_MS;
     }
   }
 
-  // keeps an earlier alarm: a full batch may pull the seal forward, never push it back
-  async #scheduleSeal(): Promise<void> {
-    const at = sealAlarmAt(
-      sealableCount(this.#store),
-      Date.now(),
-      this.#sealPolicy,
+  async #runWitness(requestId: string): Promise<void> {
+    const checkpoint = claimWitnessRun(this.#deps);
+    if (checkpoint === null) return;
+    try {
+      const sent = await sendCheckpoint(this.#deps, checkpoint);
+      this.#logWitnessSent(requestId, sent, "daily");
+    } catch (err) {
+      log("warn", "witness_fail", {
+        component: EMAIL_COMPONENT,
+        request_id: requestId,
+        entity_id: this.#store.entityId(),
+        size: checkpoint.size,
+        retry_at: witnessDueAt(this.#store),
+        ...describeError(err),
+      });
+    }
+  }
+
+  #logWitnessSent(
+    requestId: string,
+    sent: WitnessSent,
+    trigger: "daily" | "resend",
+  ): void {
+    log("info", "witness_sent", {
+      component: EMAIL_COMPONENT,
+      request_id: requestId,
+      entity_id: this.#store.entityId(),
+      size: sent.size,
+      email_hash: emailHash(sent.to),
+      trigger,
+    });
+  }
+
+  // single alarm: the earliest of the next seal (or its retry) and the next witness run
+  #nextAlarmAt(sealRetryAt: number | null): number | null {
+    const sealAt =
+      sealRetryAt ??
+      sealAlarmAt(sealableCount(this.#store), Date.now(), this.#sealPolicy);
+    const times = [sealAt, witnessDueAt(this.#store)].filter(
+      (time) => time !== null,
     );
+    return times.length === 0 ? null : Math.min(...times);
+  }
+
+  // keeps an earlier alarm: a full batch may pull the seal forward, never push it back
+  async #scheduleAlarm(): Promise<void> {
+    const at = this.#nextAlarmAt(null);
     if (at === null) return;
     const current = await this.ctx.storage.getAlarm();
     if (current === null || at < current) {

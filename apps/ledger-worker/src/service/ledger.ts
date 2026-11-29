@@ -24,7 +24,14 @@ export interface EntryRow {
 }
 
 export type MetaKey =
-  "repo_name" | "head_sha" | "head_tree" | "witness_email" | "pending_seal";
+  | "repo_name"
+  | "head_sha"
+  | "head_tree"
+  | "witness_email"
+  | "witness_due_at"
+  | "last_witness_size"
+  | "last_witness_at"
+  | "pending_seal";
 
 export interface CheckpointRow {
   readonly size: number;
@@ -111,6 +118,8 @@ export interface LedgerStatus {
   readonly pending: number;
   readonly repo: string | null;
   readonly head_sha: string | null;
+  readonly last_witness_size: number | null;
+  readonly last_witness_at: number | null;
 }
 
 export function readStatus(store: LedgerStore): LedgerStatus {
@@ -123,7 +132,14 @@ export function readStatus(store: LedgerStore): LedgerStatus {
     pending: size - sealedSize,
     repo: store.meta("repo_name"),
     head_sha: store.meta("head_sha"),
+    last_witness_size: numericMeta(store, "last_witness_size"),
+    last_witness_at: numericMeta(store, "last_witness_at"),
   };
+}
+
+export function numericMeta(store: LedgerStore, key: MetaKey): number | null {
+  const value = store.meta(key);
+  return value === null ? null : Number(value);
 }
 
 export function readCheckpoint(

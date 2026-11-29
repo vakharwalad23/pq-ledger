@@ -1,4 +1,5 @@
 import {
+  type InitResult,
   encodeCheckpoint,
   merkleRoot,
   parseCheckpoint,
@@ -17,9 +18,14 @@ import type { GitIdentity, GitOid } from "../core/git-objects.ts";
 import { buildCommit } from "../core/git-tree.ts";
 import { checkpointPath, initialRepoFiles } from "../core/repo-files.ts";
 import type { SigningKeys } from "../core/signing-keys.ts";
+import {
+  type WitnessSchedule,
+  nextWitnessAt,
+} from "../core/witness-schedule.ts";
 import { type PushDeps, type PushLog, pushCommit } from "./git-push.ts";
 import { type LedgerStore, checkEntity, pinEntity } from "./ledger.ts";
 import type { GitHead, LedgerRepo, RepoHost } from "./repo.ts";
+import { recordWitnessEmail } from "./witness.ts";
 
 export interface ProvisionDeps extends PushDeps {
   readonly store: LedgerStore;
@@ -28,12 +34,7 @@ export interface ProvisionDeps extends PushDeps {
   readonly loadKeys: () => Promise<SigningKeys>;
   readonly originPrefix: string;
   readonly author: GitIdentity;
-}
-
-export interface InitResult {
-  readonly repo: string;
-  readonly size: number;
-  readonly head_sha: string;
+  readonly witnessSchedule: WitnessSchedule;
 }
 
 interface ProvisionResult {
@@ -57,11 +58,14 @@ export async function provisionLedger(
   log: PushLog,
 ): Promise<ProvisionResult> {
   const entityId = checkEntityId(entityIdInput);
-  const witnessEmail = checkWitnessEmail(witnessEmailInput);
+  const witness = {
+    email: checkWitnessEmail(witnessEmailInput),
+    firstRunAt: nextWitnessAt(deps.now(), deps.witnessSchedule),
+  };
   const { store } = deps;
   const existing = store.transaction(() => {
     checkEntity(pinEntity(store, entityId), entityId);
-    return reuseInit(store, witnessEmail);
+    return reuseInit(store, witness);
   });
   if (existing !== null) return { info: existing, outcome: "existing" };
 
@@ -77,12 +81,12 @@ export async function provisionLedger(
 
   return store.transaction(() => {
     // a concurrent init may have recorded the repo while this one awaited
-    const raced = reuseInit(store, witnessEmail);
+    const raced = reuseInit(store, witness);
     if (raced !== null) return { info: raced, outcome: "existing" };
     store.setMeta("repo_name", name);
     store.setMeta("head_sha", initial.commit);
     store.setMeta("head_tree", initial.tree);
-    store.setMeta("witness_email", witnessEmail);
+    recordWitnessEmail(store, witness.email, witness.firstRunAt);
     store.insertCheckpoint({
       size: 0,
       root: EMPTY_ROOT,
@@ -100,12 +104,12 @@ export async function provisionLedger(
 // once the repo is recorded, init only updates the witness address
 function reuseInit(
   store: LedgerStore,
-  witnessEmail: string,
+  witness: { readonly email: string; readonly firstRunAt: number },
 ): InitResult | null {
   const repo = store.meta("repo_name");
   const headSha = store.meta("head_sha");
   if (repo === null || headSha === null) return null;
-  store.setMeta("witness_email", witnessEmail);
+  recordWitnessEmail(store, witness.email, witness.firstRunAt);
   return { repo, size: store.latestCheckpointSize(), head_sha: headSha };
 }
 

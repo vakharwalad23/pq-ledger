@@ -3,6 +3,8 @@ import { LedgerError } from "./errors.ts";
 // Artifacts repo-name charset; append enforces it too so every ledger can get a repo
 const ENTITY_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const REPO_PREFIX = "entity-";
+// token audit trail; a normal ledger the public API never writes to
+export const ADMIN_LEDGER_ID = "_admin";
 // RFC 5321 forward-path limit
 const MAX_EMAIL_LENGTH = 254;
 // shape only; deliverability is the witness mailer's problem

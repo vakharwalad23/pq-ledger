@@ -35,12 +35,12 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | CF product |
 | Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
-| Used in | apps/ledger-worker, go/cmd/ledger-verify (planned) |
+| Used in | apps/ledger-worker, go/cmd/ledger-verify (`git clone` with a read token) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
-| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees (planned); writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token |
+| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees; writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token; Worker token service: get (never creates), info (remote), createToken("read", ttl), listTokens, revokeToken(id) |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`) |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`; read token create/list/revoke and get on a missing repo (`NOT_FOUND`) by `test/api.test.ts`); read token as `Authorization: Bearer` extraHeader for `git clone` proven on prod 2026-11-29 (temp repo via `wrangler artifacts repos create` / `issue-token` / `delete`; no-token and bad-token clones rejected with 401) |
 | Added | 2026-11-28 |
 
 ### Email Service
@@ -50,10 +50,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | `send_email` binding |
 | Used in | apps/ledger-worker |
 | Why | witness checkpoint delivery |
-| How used | binding `EMAIL`, `env.EMAIL.send({ to, from, subject, text })` (planned) |
+| How used | binding `EMAIL`, `env.EMAIL.send({ from: WITNESS_FROM, to, subject, text })` (builder form, no raw MIME) from the LedgerDO witness job and `resendWitness`; vars `WITNESS_FROM` (must be in `allowed_sender_addresses`), `VERIFY_URL` (link in the email body), `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily run) |
 | Alternatives considered | third-party SMTP API |
 | What breaks if changed | witness delivery |
-| Status | open beta; `wrangler email sending enable <domain>`, DNS records added manually from `dns get` |
+| Status | open beta; `wrangler email sending enable <domain>`, DNS records added manually from `dns get`; local simulator (miniflare send_email worker) accepts the builder form in vitest; post-acceptance bounces are not reported to the binding; prod delivery of the ~4.4 KB ML-DSA signature line not yet checked |
 | Added | 2026-11-28 |
 
 ### Secrets Store
@@ -63,11 +63,24 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | `secrets_store_secrets` bindings |
 | Used in | apps/ledger-worker |
 | Why | signing keys and HMAC secret off code and DO storage |
-| How used | one binding per secret, `await env.X.get()` at call time; `KEYS_JSON` holds keygen `keys/keys.json` next to the two private JWKs; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
+| How used | one binding per secret, `await env.X.get()` at call time (Worker: `API_HMAC_SECRET`, `ADMIN_TOKEN` per authenticated request, `KEYS_JSON` per `/.well-known/ledger-keys.json`; empty value fails closed with `invalid_config`); `KEYS_JSON` holds keygen `keys/keys.json` next to the two private JWKs; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
 | Alternatives considered | wrangler secrets |
 | What breaks if changed | signing, auth |
 | Status | open beta; 64 KB per secret, 100 secrets and 1 store per account (`default_secrets_store`); 5 bindings; prod `KEYS_JSON` secret not yet created |
 | Added | 2026-11-28 |
+
+### Workers Rate Limiting
+| Field | Value |
+|---|---|
+| Kind | CF product |
+| Version | `ratelimits` binding `ENTITY_RATE_LIMIT`, `namespace_id` `1001`, simple 100 requests / 10 s |
+| Used in | apps/ledger-worker |
+| Why | per-entity rate limit on backend routes (build plan step 11) |
+| How used | `env.ENTITY_RATE_LIMIT.limit({ key: entity_id })` after auth on backend routes; `success: false` -> 429 `rate_limited`; admin and public routes not limited |
+| Alternatives considered | counter in LedgerDO (adds a DO hop and storage write per request) |
+| What breaks if changed | 429 behavior; limits are per Cloudflare location and eventually consistent, not an exact global count |
+| Status | GA; period must be 10 or 60 s; miniflare simulates it in vitest (`test/api.test.ts` sees 429 after 100 requests) |
+| Added | 2026-11-29 |
 
 ### Compat flag: webcrypto_modern_algorithms
 | Field | Value |
@@ -102,7 +115,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | runtime |
 | Version | >= 24 (`engines`), dev on 24.17.0 |
-| Used in | tools/keygen, packages/crypto-ts tests |
+| Used in | tools/keygen, packages/crypto-ts + packages/sdk-ts tests |
 | Why | runs `.ts` directly (type stripping), Web Crypto ML-DSA-65 + Ed25519, `node:crypto` sync SHA-256, `node --test` |
 | How used | `node src/main.ts`, `node --test`; crypto-ts imports `node:crypto` `createHash` |
 | Alternatives considered | tsx/ts-node (extra dep), Worker-local keygen |
@@ -141,11 +154,11 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | tool |
 | Version | >= 2.32, dev on 2.53.0 |
-| Used in | apps/ledger-worker tests, Artifacts local simulator |
-| Why | real git as oracle for objects, pack and receive-pack |
-| How used | `mktree`, `hash-object`, `receive-pack --stateless-rpc`, `fsck --strict` in temp bare repos |
-| Alternatives considered | fixed byte vectors only (would not catch protocol drift) |
-| What breaks if changed | worker tests fail without git on PATH |
+| Used in | apps/ledger-worker tests, Artifacts local simulator, go/cmd/ledger-verify `clone` (runtime, auditor machine) and its tests |
+| Why | real git as oracle for objects, pack and receive-pack; auditors clone with the git they have |
+| How used | worker tests: `mktree`, `hash-object`, `receive-pack --stateless-rpc`, `fsck --strict` in temp bare repos; ledger-verify: `git clone --quiet` + `rev-parse HEAD`, token as `http.extraHeader` via `GIT_CONFIG_*` env, `GIT_ASKPASS=` + empty `credential.helper` so a rejected token fails |
+| Alternatives considered | fixed byte vectors only (would not catch protocol drift); go-git for clone (large dependency tree for one call) |
+| What breaks if changed | worker tests and `ledger-verify clone` fail without git on PATH (`check`/`compare` work on any checkout) |
 | Status | GA |
 | Added | 2026-11-28 |
 
@@ -193,7 +206,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | library |
 | Version | 24.19.4 |
-| Used in | packages/crypto-ts, tools/keygen, apps/ledger-worker (alongside generated workers types) |
+| Used in | packages/crypto-ts, packages/sdk-ts, tools/keygen, apps/ledger-worker (alongside generated workers types) |
 | Why | Node + Web Crypto types matching Node 24 |
 | How used | `"types": ["node"]` |
 | Alternatives considered | none |
@@ -234,9 +247,9 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | toolchain 1.26 (dev on 1.26.0); `go/go.mod` declares `go 1.25.0` (`go mod init` default, circl minimum) |
 | Used in | go/ (single module `github.com/vakharwalad23/pq-ledger/go`) |
 | Why | verifier CLI and Go SDK need a native, byte-identical port of crypto-ts |
-| How used | `cd go && go vet ./... && go test -race ./...` |
+| How used | `cd go && go vet ./... && go test -race ./...`; ledger-verify uses stdlib only: `flag`, `io/fs` (`os.DirFS`; `testing/fstest` in tests), `os/exec`, `log/slog` JSON |
 | Alternatives considered | none (Go is the verifier language) |
-| What breaks if changed | `go.mod` go line < 1.25 breaks circl; stdlib `crypto/mldsa` not public in 1.26 |
+| What breaks if changed | `go.mod` go line < 1.25 breaks circl (go/sdk `crypto/rand.Text` needs >= 1.24, `strings.SplitSeq` >= 1.24); 1.26-only APIs (`errors.AsType`) do not build under the 1.25 go line; stdlib `crypto/mldsa` not public in 1.26 |
 | Status | GA |
 | Added | 2026-11-29 |
 
@@ -281,7 +294,6 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Status | GA |
 | Added | 2026-11-29 |
 
-(planned: zod, Go slog)
 
 ## Change log
 
@@ -320,3 +332,18 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | @cloudflare/vitest-plugin | config | KEY_NAME override, local secrets seeding | DO-level `init` test |
 | 2026-11-29 | Durable Objects | new use | alarms | seal job (S06) |
 | 2026-11-29 | @cloudflare/vitest-plugin | config | `adminSecretsStore`, `runDurableObjectAlarm` | replace internal secrets method; alarm tests |
+| 2026-11-29 | var WITNESS_FROM | added | - -> `ledger@dhruvvakharwala.dev` | witness email sender |
+| 2026-11-29 | var VERIFY_URL | added | - -> `https://ledger.dhruvvakharwala.dev/verify` | verify link in witness email (route planned, S08) |
+| 2026-11-29 | Email Service | new use | send_email builder | witness job + resend (S07) |
+| 2026-11-29 | Workers Rate Limiting | added | - -> `ENTITY_RATE_LIMIT` 100 / 10 s | per-entity limit on backend routes (S08) |
+| 2026-11-29 | var ADMIN_WITNESS_EMAIL | added | - -> `ledger@dhruvvakharwala.dev` | witness inbox of the `_admin` token ledger |
+| 2026-11-29 | zod | dropped (planned) | - | hand-written envelope guards in `core/envelope.ts`, no dep (S08) |
+| 2026-11-29 | Artifacts | new use | binding | Worker token service: read token create, listTokens, revokeToken |
+| 2026-11-29 | Secrets Store | new use | `API_HMAC_SECRET`, `ADMIN_TOKEN` | Worker auth (S08) |
+| 2026-11-29 | @pq-ledger/sdk-ts | added | - -> workspace | TS client SDK; ledger-worker devDependency for the workerd round-trip test (S09) |
+| 2026-11-29 | @pq-ledger/crypto-ts | new use | workspace | sdk-ts imports `dataHash`, `canonicalJson`, contract types |
+| 2026-11-29 | Go | new use | stdlib only | go/sdk: `net/http`, `crypto/hmac`, `crypto/rand.Text`, `math/rand/v2` (S09) |
+| 2026-11-29 | git (CLI) | new use | >=2.32 | ledger-verify `clone` runtime dependency (S10) |
+| 2026-11-29 | Go | new use | stdlib only | go/cmd/ledger-verify: `log/slog`, `flag`, `io/fs`, `os/exec` (S10) |
+| 2026-11-29 | Artifacts | new use | git clone | read token as Bearer extraHeader, checked on prod (S10) |
+| 2026-11-29 | wrangler | new use | 4.169.0 | `artifacts repos create` / `issue-token` / `delete` for the S10 clone check |
