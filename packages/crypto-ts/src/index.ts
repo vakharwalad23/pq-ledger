@@ -1,6 +1,10 @@
 export { fromBase64, toBase64, toHex } from "./bytes.ts";
 export { canonicalJson, type JsonValue } from "./canonical-json.ts";
-export { type Receipt } from "./contract.ts";
+export {
+  type ConsistencyProof,
+  type InclusionProof,
+  type Receipt,
+} from "./contract.ts";
 export {
   type Checkpoint,
   encodeCheckpoint,
