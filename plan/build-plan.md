@@ -26,7 +26,7 @@ Status: `todo` | `in-progress` | `done` | `blocked`
 Milestones (dev -> main, tag):
 - `v0.1.0` after S06: append + seal + push working end to end
 - `v0.2.0` after S10: witness, API, SDKs, verifier
-- `v1.0.0` after S13
+- `v1.0.0` after S14 (external witness)
 
 ## Build Order
 
