@@ -37,10 +37,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
 | Used in | apps/ledger-worker, go/cmd/ledger-verify (`git clone` with a read token) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
-| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees; writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token; Worker token service: get (never creates), info (remote), createToken("read", ttl), listTokens, revokeToken(id) |
+| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees; self-check: get, log (HEAD), readFile (`checkpoints/latest`); writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token; Worker token service: get (never creates), info (remote), createToken("read", ttl), listTokens, revokeToken(id) |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`; read token create/list/revoke and get on a missing repo (`NOT_FOUND`) by `test/api.test.ts`); read token as `Authorization: Bearer` extraHeader for `git clone` proven on prod 2026-11-29 (temp repo via `wrangler artifacts repos create` / `issue-token` / `delete`; no-token and bad-token clones rejected with 401) |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`; read token create/list/revoke and get on a missing repo (`NOT_FOUND`) by `test/api.test.ts`); read token as `Authorization: Bearer` extraHeader for `git clone` proven on prod 2026-11-29 (temp repo via `wrangler artifacts repos create` / `issue-token` / `delete`; no-token and bad-token clones rejected with 401); v0.2.0 prod smoke 2026-11-29: `init` -> `entity-smoke-v020`, batch append, seal in 7 s, audit token clone + `ledger-verify` check/compare/inclusion intact, revoked token -> 403, `_admin` ledger sealed 2 entries |
 | Added | 2026-11-28 |
 
 ### Email Service
@@ -50,9 +50,9 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | `send_email` binding |
 | Used in | apps/ledger-worker |
 | Why | witness checkpoint delivery |
-| How used | binding `EMAIL`, `env.EMAIL.send({ from: WITNESS_FROM, to, subject, text })` (builder form, no raw MIME) from the LedgerDO witness job and `resendWitness`; vars `WITNESS_FROM` (must be in `allowed_sender_addresses`), `VERIFY_URL` (link in the email body), `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily run) |
+| How used | binding `EMAIL`, `env.EMAIL.send({ from: WITNESS_FROM, to, subject, text })` (builder form, no raw MIME) from the LedgerDO witness job, `resendWitness` and alert emails to `ALERT_EMAIL`; vars `WITNESS_FROM` (must be in `allowed_sender_addresses`), `VERIFY_URL` (link in the email body), `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily run) |
 | Alternatives considered | third-party SMTP API |
-| What breaks if changed | witness delivery |
+| What breaks if changed | witness delivery, alert emails |
 | Status | open beta; `wrangler email sending enable <domain>`, DNS records added manually from `dns get`; local simulator (miniflare send_email worker) accepts the builder form in vitest; post-acceptance bounces are not reported to the binding; prod delivery of the ~4.4 KB ML-DSA signature line not yet checked |
 | Added | 2026-11-28 |
 
@@ -68,6 +68,19 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | What breaks if changed | signing, auth |
 | Status | open beta; 64 KB per secret, 100 secrets and 1 store per account (`default_secrets_store`); 5 bindings; prod `KEYS_JSON` secret not yet created |
 | Added | 2026-11-28 |
+
+### Workers Logs
+| Field | Value |
+|---|---|
+| Kind | CF product |
+| Version | `observability: { enabled: true }` in wrangler.jsonc (head sampling default 1) |
+| Used in | apps/ledger-worker |
+| Why | stores the Worker and LedgerDO JSON log lines; metrics are queries over their fields |
+| How used | `logger.ts` writes one JSON object per `console.<level>` line; fields extracted per key; Query Builder for metrics (see `docs/observability.md`) |
+| Alternatives considered | Workers Analytics Engine (extra binding + writes; logs already carry the numbers); Logpush (planned, long-term retention) |
+| What breaks if changed | no operational logs or metric queries; alerts still emailed by the DO |
+| Status | GA; set in config from S11, deployed with version `18b9c0b3`, 2026-11-29 (dashboard setting not read back) |
+| Added | 2026-11-29 |
 
 ### Workers Rate Limiting
 | Field | Value |
@@ -347,3 +360,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | Go | new use | stdlib only | go/cmd/ledger-verify: `log/slog`, `flag`, `io/fs`, `os/exec` (S10) |
 | 2026-11-29 | Artifacts | new use | git clone | read token as Bearer extraHeader, checked on prod (S10) |
 | 2026-11-29 | wrangler | new use | 4.169.0 | `artifacts repos create` / `issue-token` / `delete` for the S10 clone check |
+| 2026-11-29 | Workers Logs | added | unset -> `observability.enabled` | explicit log storage; metrics as log queries (S11) |
+| 2026-11-29 | var ALERT_EMAIL | added | - -> `ledger@dhruvvakharwala.dev` | operator inbox for LedgerDO alerts (S11) |
+| 2026-11-29 | var ALERT_SEAL_FAILS | added | - -> `3` | consecutive failed seal runs that raise `seal_failing` (S11) |
+| 2026-11-29 | var ALERT_BACKLOG | added | - -> `1000` | unsealed entries above which `backlog` is raised (S11) |
+| 2026-11-29 | var SELF_CHECK_INTERVAL_MS | added | - -> `86400000` | daily self-check of the latest checkpoint vs repo HEAD (S11) |
+| 2026-11-29 | Email Service | new use | send_email builder | alert email on raised alerts (S11) |
+| 2026-11-29 | Artifacts | new use | binding | self-check: get, log (HEAD), readFile (`checkpoints/latest`) (S11) |

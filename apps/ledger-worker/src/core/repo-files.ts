@@ -18,7 +18,7 @@ export const LEDGER_BOT_NAME = "ledger-bot";
 const KEYS_DIR = "keys";
 const ENTRIES_DIR = "entries";
 const CHECKPOINTS_DIR = "checkpoints";
-const LATEST_CHECKPOINT = `${CHECKPOINTS_DIR}/latest`;
+export const LATEST_CHECKPOINT = `${CHECKPOINTS_DIR}/latest`;
 const JSON_INDENT = 2;
 const ISO_DATE_LENGTH = "YYYY-MM-DD".length;
 

@@ -4,14 +4,16 @@
 
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
-| Ledger Worker | CF Worker | auth, validation, routing, public API | built (S08): `http/router` (v1 routes, request id, body cap, error map, request logs), `http/auth` (HMAC, admin bearer), `core/envelope`, per-entity rate limit, `/verify`, `/.well-known/ledger-keys.json`; deployed scaffold at `ledger.dhruvvakharwala.dev` still 404s until the next deploy |
-| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail, resendWitness (S07) |
+| Ledger Worker | CF Worker | auth, validation, routing, public API | built (S08): `http/router` (v1 routes, request id, body cap, error map, request logs), `http/auth` (HMAC, admin bearer), `core/envelope`, per-entity rate limit, `/verify`, `/.well-known/ledger-keys.json`; deployed v0.2.0 at `ledger.dhruvvakharwala.dev` (version `bc96d8a2`, 2026-11-29) |
+| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail, resendWitness (S07); self-check + alerts in the alarm (S11) |
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0; one seal commit per alarm seal (S06) |
 | Repo provisioning | ledger-worker `service/provision`, `adapters/artifacts-repo`, `core/repo-files` | create-or-open repo, initial commit, adopt a crash-left initial commit | built (S06) |
 | Signing keys | ledger-worker `core/signing-keys`, `adapters/secrets-keys` | load `KEYS_JSON` + private JWKs, require signers = manifest active keys | built (S06) |
 | Seal job | ledger-worker `service/seal`, `core/seal-state`, `LedgerDO.alarm` | schedule alarm, sign + save pending seal, push, record checkpoint + head | built (S06) |
 | git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git`, `service/git-push`, `service/seal-push` | git objects, `buildCommit`, tree rewrite on written paths, pack, receive-pack push, report-status, HEAD-checked push with bounded retry, seal commit | built (S06): used by `init` and the seal alarm |
 | Email witness | ledger-worker `service/witness`, `core/witness-email`, `core/witness-schedule`, Email Service | daily signed checkpoint to the witness inbox (only when newer than the last one sent), on-demand resend | built (S07) |
+| Self-check | ledger-worker `service/self-check`, `LedgerDO.alarm` | daily: latest checkpoint vs repo HEAD, `checkpoints/latest`, active keys, stored leaves | built (S11) |
+| Alerts | ledger-worker `core/alerts`, `service/alerts`, `LedgerDO.alarm`, Email Service | alert state from each alarm run; `alert_raised` / `alert_cleared` logs, email to `ALERT_EMAIL` on raise | built (S11) |
 | Token service | ledger-worker `service/tokens`, `adapters/artifacts-repo` (`artifactsRepoTokens`) | auditor read tokens: issue (default 24 h, max 7 d), list, revoke; each issue/revoke recorded in the admin ledger | built (S08) |
 | Admin ledger | LedgerDO instance `_admin` | token audit trail: `token_issued` / `token_revoked` entries, sealed to repo `entity-_admin`, witnessed at `ADMIN_WITNESS_EMAIL` | built (S08): `init` on every record, backend routes refuse the id |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned, deferred from S07 to S14) |
@@ -48,7 +50,7 @@ checkpoints/latest
 | entries | seq PK, event_id UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at, prev_size | append-only; payload NULL in `hash_only`; sealed iff seq < max checkpoint size |
 | frontier | level PK, hash BLOB | one row per set bit of size; level = height of the perfect subtree |
 | checkpoints | size PK, root BLOB, note, commit_sha, created_at | size 0 written by `init`, one row per seal (`created_at` = sealedAt); max size = sealed size, read for `prev_size` |
-| meta | key PK, value | `entity_id` pinned on first append or `init`; `repo_name`, `witness_email` written by `init`; `head_sha`, `head_tree` by `init` and each seal; `pending_seal` (JSON: from_seq, to_seq, root, note, sealed_at) while a seal is in flight; `witness_due_at` (unix ms of the next daily run, set with the first witness email, advanced each run); `last_witness_size`, `last_witness_at` (unix ms) after each successful send, cleared when the witness address changes |
+| meta | key PK, value | `entity_id` pinned on first append or `init`; `repo_name`, `witness_email` written by `init`; `head_sha`, `head_tree` by `init` and each seal; `pending_seal` (JSON: from_seq, to_seq, root, note, sealed_at) while a seal is in flight; `witness_due_at` (unix ms of the next daily run, set with the first witness email, advanced each run); `last_witness_size`, `last_witness_at` (unix ms) after each successful send, cleared when the witness address changes; `self_check_due_at` (unix ms, set by the first alarm, advanced each run), `self_check_faults` (comma list, absent = clean); alert state: `seal_fail_streak`, `sign_failed` (`1`), `witness_failed` (`1`), `active_alerts` (comma list); absent = zero / false / none |
 
 Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no migrations yet.
 
@@ -64,6 +66,9 @@ append/appendBatch/init (repo recorded) -> alarm at now + `SEAL_INTERVAL_MS` (no
 `init`/`setWitnessEmail` -> `witness_due_at` = next `WITNESS_EMAIL_HOUR`:00 in `WITNESS_TZ` (if unset) -> alarm = min(seal, seal retry, `witness_due_at`) -> `alarm()`: seal job first -> witness job: now < due ? skip : due = next day -> latest checkpoint size > `last_witness_size` (or none sent) ? plain-text email (entity, size, root, signed note, verify steps, `VERIFY_URL`) via `EMAIL` : skip -> sent: `last_witness_size`, `last_witness_at` (only if the address did not change meanwhile); failed: `witness_fail`, next try at the next daily run
 `resendWitness` -> latest checkpoint emailed now, records `last_witness_*`, errors thrown to the caller
 External cosign + `checkpoints/<size>.cosig` (planned, S14)
+
+### Self-check and alerts
+`alarm()`: seal -> witness -> self-check: no repo or pending seal ? skip : no `self_check_due_at` ? schedule now + `SELF_CHECK_INTERVAL_MS` : now < due ? skip : due = now + interval -> get repo -> HEAD, `checkpoints/latest` at HEAD, active verifiers, `merkleRoot(leafHashes(size))` -> faults -> `self_check_ok` / `self_check_fail` (thrown -> `check_error`) -> alerts: load meta state + outcome (seal: idle/sealed/sign_failed/push_failed, witness: idle/sent/failed, self-check faults or not run, backlog) -> `nextAlerts` -> `transactionSync` save changed keys -> raised: `alert_raised` each + one email to `ALERT_EMAIL` (fail -> `alert_email_fail`); cleared: `alert_cleared` -> reschedule = min(seal, seal retry, `witness_due_at`, `self_check_due_at`)
 
 ### Audit
 Admin -> `POST /v1/entities/:id/audit-token` (bearer) -> `entity-<id>` get (missing -> 404) -> createToken read, ttl -> `_admin`.init + append `token_issued` (fails -> token revoked, error returned) -> `{ remote, token, token_id, expires_at }` -> auditor `ledger-verify clone` (Bearer read token) -> `check` -> `compare --checkpoint <witness email>` -> intact or `first_bad_seq`
@@ -147,13 +152,22 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | `init` on a recorded ledger only updates `witness_email` | idempotent upsert; no network, no secret reads |
 | Secrets read only when a checkpoint is signed or verified | recorded-ledger `init` touches no secrets |
 | `checkpoints/latest` written from the first commit | readers never special-case an unsealed repo |
-| Witness run shares the seal alarm; alarm = min(seal, seal retry, `witness_due_at`) | one alarm per DO; a ledger with a witness wakes once a day even when idle |
+| Witness run and self-check share the seal alarm; alarm = min(seal, seal retry, `witness_due_at`, `self_check_due_at`) | one alarm per DO; a ledger with a witness wakes once a day even when idle |
 | Seal job runs before the witness job in one alarm | the email carries the newest checkpoint |
 | Witness run claimed (`witness_due_at` advanced) before the send | a failed send retries at the next daily run instead of looping the alarm; at most one daily email even across crashes |
 | Email sent only when the latest checkpoint is newer than `last_witness_size` | idle ledgers send nothing; the first run sends checkpoint 0, pinning origin + key ids at the witness |
 | New witness address clears `last_witness_*`; same address is a no-op | the new inbox holds no copy yet, so it gets the latest checkpoint at the next run |
 | First witness email at the next witness hour, not at `init` | one schedule rule; deterministic tests |
 | Daily hour in `WITNESS_TZ` via `Intl`, two-pass offset | DST-correct with no tz library; a DST gap hour shifts the run by the gap |
+| Alert rules in LedgerDO, emailed to `ALERT_EMAIL`, not Cloudflare Monitors | versioned and tested in the repo, any plan, exact per-entity state; ceiling: an email outage cannot email itself (logs still land), add a Monitor on `alert_raised` for another channel |
+| Alerts raised / cleared only on change, state in meta | a 60 s seal retry loop sends one email, not one per minute |
+| Signing vs push failure split by stage (before / after the pending seal is saved), not by error code | keys, signer, crypto and config errors all happen before the push |
+| Metrics are log fields (Workers Logs Query Builder), no Analytics Engine | every number is already in a per-seal log line; no extra binding or writes |
+| Self-check skipped while a pending seal exists | a push that landed but was not recorded would look like a moved HEAD |
+| First alarm only schedules the self-check | ledgers deployed before S11 pick it up without migration; a fresh `init` is not checked at once |
+| Self-check that throws = fault `check_error` | a check that cannot run alerts instead of passing silently |
+| Self-check verifies with the current active keys only | ceiling: key rotation (planned) must accept the previous key until the next seal |
+| Self-check rehashes all stored leaves | O(size) once a day; compare against the frontier when nothing is pending if it gets slow |
 | `resendWitness` sends inside the RPC, not via the alarm | caller learns the outcome; append path still has no outbound IO |
 | Send errors wrapped as `email_send_failed` | one code for the worker to map; binding error text kept in the message |
 | Signed note in the email body as is, no attachment | readable copy; switch to an attachment if prod mail folds the ~4.4 KB ML-DSA signature line |

@@ -181,6 +181,10 @@ export function sqlLedgerStore(storage: DurableObjectStorage): LedgerStore {
           "SELECT coalesce(max(size), 0) AS size FROM checkpoints",
         )
         .one().size,
+    checkpointCount: () =>
+      sql
+        .exec<{ count: number }>("SELECT count(*) AS count FROM checkpoints")
+        .one().count,
   };
 }
 

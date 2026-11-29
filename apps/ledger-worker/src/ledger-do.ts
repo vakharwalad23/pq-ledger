@@ -14,11 +14,20 @@ import {
   parsePositiveInt,
   parseWitnessSchedule,
 } from "./config.ts";
+import {
+  type AlarmOutcome,
+  type AlertThresholds,
+  type SealOutcome,
+  type WitnessOutcome,
+  alertMessage,
+  isSealFailure,
+} from "./core/alerts.ts";
 import { LedgerError, describeError } from "./core/errors.ts";
 import type { LedgerEvent } from "./core/event.ts";
 import { LEDGER_BOT_NAME } from "./core/repo-files.ts";
 import { type SealPolicy, sealAlarmAt } from "./core/seal-state.ts";
 import { emailHash, log } from "./logger.ts";
+import { updateAlerts } from "./service/alerts.ts";
 import type { PushLog } from "./service/git-push.ts";
 import {
   type AppendOptions,
@@ -40,6 +49,12 @@ import {
   sealableCount,
 } from "./service/seal.ts";
 import {
+  type SelfCheckDeps,
+  claimSelfCheck,
+  runSelfCheck,
+  selfCheckDueAt,
+} from "./service/self-check.ts";
+import {
   type WitnessDeps,
   type WitnessSent,
   claimWitnessRun,
@@ -53,12 +68,15 @@ const GIT_COMPONENT = "git" as const;
 const EMAIL_COMPONENT = "email" as const;
 // ponytail: fixed retry after a failed seal; exponential with a failure counter if outages run long
 const SEAL_RETRY_MS = 60_000;
+const SELF_CHECK_ERROR = "check_error";
 
 export class LedgerDO extends DurableObject<Env> {
   readonly #store: LedgerStore;
   readonly #appendOptions: AppendOptions;
-  readonly #deps: ProvisionDeps & SealDeps & WitnessDeps;
+  readonly #deps: ProvisionDeps & SealDeps & WitnessDeps & SelfCheckDeps;
   readonly #sealPolicy: SealPolicy;
+  readonly #alertThresholds: AlertThresholds;
+  readonly #alertEmail: string;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -72,6 +90,11 @@ export class LedgerDO extends DurableObject<Env> {
       intervalMs: parsePositiveInt("SEAL_INTERVAL_MS", env.SEAL_INTERVAL_MS),
       maxBatch: parsePositiveInt("MAX_BATCH", env.MAX_BATCH),
     };
+    this.#alertThresholds = {
+      sealFails: parsePositiveInt("ALERT_SEAL_FAILS", env.ALERT_SEAL_FAILS),
+      backlog: parsePositiveInt("ALERT_BACKLOG", env.ALERT_BACKLOG),
+    };
+    this.#alertEmail = env.ALERT_EMAIL;
     this.#deps = {
       store: this.#store,
       host: artifactsRepoHost(env.ARTIFACTS),
@@ -83,6 +106,10 @@ export class LedgerDO extends DurableObject<Env> {
         env.WITNESS_TZ,
       ),
       verifyUrl: env.VERIFY_URL,
+      selfCheckIntervalMs: parsePositiveInt(
+        "SELF_CHECK_INTERVAL_MS",
+        env.SELF_CHECK_INTERVAL_MS,
+      ),
       sendEmail: async (message) => {
         await env.EMAIL.send({ from: env.WITNESS_FROM, ...message });
       },
@@ -249,21 +276,28 @@ export class LedgerDO extends DurableObject<Env> {
   // jobs catch their own errors: a thrown alarm is retried only a few times, then dropped
   override async alarm(): Promise<void> {
     const requestId = crypto.randomUUID();
-    const sealRetryAt = await this.#runSeal(requestId);
-    // after the seal, so the witness gets the newest checkpoint
-    await this.#runWitness(requestId);
+    const seal = await this.#runSeal(requestId);
+    // after the seal, so the witness and the self-check see the newest checkpoint
+    const witness = await this.#runWitness(requestId);
+    const selfCheckFaults = await this.#runSelfCheck(requestId);
+    await this.#runAlerts(requestId, {
+      seal,
+      witness,
+      selfCheckFaults,
+      backlog: sealableCount(this.#store),
+    });
+    const sealRetryAt = isSealFailure(seal) ? Date.now() + SEAL_RETRY_MS : null;
     const at = this.#nextAlarmAt(sealRetryAt);
     if (at !== null) await this.ctx.storage.setAlarm(at);
   }
 
-  // null on success or nothing to seal; else when to retry
-  async #runSeal(requestId: string): Promise<number | null> {
+  async #runSeal(requestId: string): Promise<SealOutcome> {
     const entityId = this.#store.entityId();
     const started = Date.now();
     let prepared: PreparedSeal | null = null;
     try {
       prepared = await prepareSeal(this.#deps);
-      if (prepared === null) return null;
+      if (prepared === null) return "idle";
       const { fromSeq, toSeq, root } = prepared.seal;
       const fields = {
         component: COMPONENT,
@@ -283,9 +317,11 @@ export class LedgerDO extends DurableObject<Env> {
         size: toSeq + 1,
         root: toBase64(root),
         commit_sha: head.commit,
+        pending: sealableCount(this.#store),
+        checkpoint_count: this.#store.checkpointCount(),
         duration_ms: Date.now() - started,
       });
-      return null;
+      return "sealed";
     } catch (err) {
       log("error", "seal_fail", {
         component: COMPONENT,
@@ -293,19 +329,21 @@ export class LedgerDO extends DurableObject<Env> {
         entity_id: entityId,
         from_seq: prepared?.seal.fromSeq,
         to_seq: prepared?.seal.toSeq,
+        pending: sealableCount(this.#store),
         retry_in_ms: SEAL_RETRY_MS,
         ...describeError(err),
       });
-      return Date.now() + SEAL_RETRY_MS;
+      return prepared === null ? "sign_failed" : "push_failed";
     }
   }
 
-  async #runWitness(requestId: string): Promise<void> {
+  async #runWitness(requestId: string): Promise<WitnessOutcome> {
     const checkpoint = claimWitnessRun(this.#deps);
-    if (checkpoint === null) return;
+    if (checkpoint === null) return "idle";
     try {
       const sent = await sendCheckpoint(this.#deps, checkpoint);
       this.#logWitnessSent(requestId, sent, "daily");
+      return "sent";
     } catch (err) {
       log("warn", "witness_fail", {
         component: EMAIL_COMPONENT,
@@ -313,6 +351,86 @@ export class LedgerDO extends DurableObject<Env> {
         entity_id: this.#store.entityId(),
         size: checkpoint.size,
         retry_at: witnessDueAt(this.#store),
+        ...describeError(err),
+      });
+      return "failed";
+    }
+  }
+
+  // null when not due; a check that cannot run is itself a fault, so a silent daily check still alerts
+  async #runSelfCheck(requestId: string): Promise<readonly string[] | null> {
+    if (!claimSelfCheck(this.#deps)) return null;
+    const started = Date.now();
+    const fields = {
+      component: COMPONENT,
+      request_id: requestId,
+      entity_id: this.#store.entityId(),
+    };
+    try {
+      const result = await runSelfCheck(this.#deps);
+      const outcome = {
+        ...fields,
+        size: result.size,
+        commit_sha: result.commitSha,
+        duration_ms: Date.now() - started,
+      };
+      if (result.faults.length === 0) {
+        log("info", "self_check_ok", outcome);
+      } else {
+        log("error", "self_check_fail", {
+          ...outcome,
+          remote_sha: result.remoteSha,
+          faults: result.faults,
+        });
+      }
+      return result.faults;
+    } catch (err) {
+      log("error", "self_check_fail", {
+        ...fields,
+        faults: [SELF_CHECK_ERROR],
+        duration_ms: Date.now() - started,
+        ...describeError(err),
+      });
+      return [SELF_CHECK_ERROR];
+    }
+  }
+
+  // ponytail: one email per raise, not retried; the alert stays active and logged if the send fails
+  async #runAlerts(requestId: string, outcome: AlarmOutcome): Promise<void> {
+    const { state, raised, cleared } = updateAlerts(
+      this.#store,
+      outcome,
+      this.#alertThresholds,
+    );
+    const entityId = this.#store.entityId() ?? "";
+    const fields = {
+      component: COMPONENT,
+      request_id: requestId,
+      entity_id: entityId,
+    };
+    for (const alert of raised) {
+      log("error", "alert_raised", {
+        ...fields,
+        alert,
+        seal_fail_streak: state.sealFailStreak,
+        backlog: outcome.backlog,
+        faults: state.selfCheckFaults,
+      });
+    }
+    for (const alert of cleared)
+      log("info", "alert_cleared", { ...fields, alert });
+    if (raised.length === 0) return;
+    try {
+      await this.#deps.sendEmail({
+        to: this.#alertEmail,
+        ...alertMessage(entityId, raised, state, outcome.backlog),
+      });
+    } catch (err) {
+      log("warn", "alert_email_fail", {
+        ...fields,
+        component: EMAIL_COMPONENT,
+        alerts: raised,
+        email_hash: emailHash(this.#alertEmail),
         ...describeError(err),
       });
     }
@@ -333,14 +451,16 @@ export class LedgerDO extends DurableObject<Env> {
     });
   }
 
-  // single alarm: the earliest of the next seal (or its retry) and the next witness run
+  // single alarm: the earliest of the next seal (or its retry), witness run and self-check
   #nextAlarmAt(sealRetryAt: number | null): number | null {
     const sealAt =
       sealRetryAt ??
       sealAlarmAt(sealableCount(this.#store), Date.now(), this.#sealPolicy);
-    const times = [sealAt, witnessDueAt(this.#store)].filter(
-      (time) => time !== null,
-    );
+    const times = [
+      sealAt,
+      witnessDueAt(this.#store),
+      selfCheckDueAt(this.#store),
+    ].filter((time) => time !== null);
     return times.length === 0 ? null : Math.min(...times);
   }
 

@@ -47,7 +47,7 @@ func cloneRepo(ctx context.Context, in cloneInput, progress io.Writer) (cloned, 
 	clone.Env = append(os.Environ(), cloneEnv(in.token)...)
 	clone.Stdout, clone.Stderr = progress, progress
 	if err := clone.Run(); err != nil {
-		return cloned{}, fail(codeGitFailed, "git clone: %w (a rejected token shows as \"could not read Username\": check it is an unexpired read token for this repo)", err)
+		return cloned{}, fail(codeGitFailed, "git clone: %w (token rejected? unknown tokens fail as \"could not read Username\", revoked or expired ones as 403; use an unexpired, unrevoked read token for this repo)", err)
 	}
 	var head bytes.Buffer
 	revParse := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD")
