@@ -13,6 +13,13 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LedgerDO"] }],
   "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ledger" }],
+  "ratelimits": [
+    {
+      "name": "ENTITY_RATE_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 100, "period": 10 },
+    },
+  ],
   "send_email": [
     {
       "name": "EMAIL",
@@ -56,6 +63,7 @@
     "WITNESS_TZ": "Asia/Kolkata",
     "WITNESS_FROM": "ledger@dhruvvakharwala.dev",
     "VERIFY_URL": "https://ledger.dhruvvakharwala.dev/verify",
+    "ADMIN_WITNESS_EMAIL": "ledger@dhruvvakharwala.dev",
     "PAYLOAD_MODE": "full",
     "EVENT_TYPES": "",
   },

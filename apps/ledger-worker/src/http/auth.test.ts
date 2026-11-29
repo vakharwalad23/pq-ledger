@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
+import { hasCode } from "../core/test-support.ts";
 import {
   SIG_HEADER,
   type SignedRequest,
@@ -104,4 +105,15 @@ test("admin token needs the exact bearer value", () => {
   for (const header of [null, "tok", "bearer tok", "Bearer tok2", "Bearer "]) {
     assert.equal(checkAdminToken("tok", header), "bad_admin_token");
   }
+});
+
+test("empty secrets fail closed", () => {
+  assert.throws(
+    () => checkHmac("", signed(NOW_S, {}, ""), NOW_MS),
+    hasCode("invalid_config"),
+  );
+  assert.throws(
+    () => checkAdminToken("", "Bearer "),
+    hasCode("invalid_config"),
+  );
 });

@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { LedgerError } from "../core/errors.ts";
 
 export const SIG_HEADER = "X-Ledger-Sig";
 export const TS_HEADER = "X-Ledger-Ts";
@@ -29,6 +30,7 @@ export function checkHmac(
   request: SignedRequest,
   nowMs: number,
 ): AuthFailure | null {
+  requireSecret("API_HMAC_SECRET", secret);
   const ts = request.headers.get(TS_HEADER);
   const sig = request.headers.get(SIG_HEADER);
   if (ts === null || sig === null) return "missing_signature";
@@ -51,6 +53,7 @@ export function checkAdminToken(
   expected: string,
   authorization: string | null,
 ): AuthFailure | null {
+  requireSecret("ADMIN_TOKEN", expected);
   if (authorization?.startsWith(BEARER_PREFIX) !== true) {
     return "bad_admin_token";
   }
@@ -58,6 +61,13 @@ export function checkAdminToken(
   return timingSafeEqual(digest(expected), digest(given))
     ? null
     : "bad_admin_token";
+}
+
+// an empty secret would let anyone sign or match; fail closed instead
+function requireSecret(name: string, value: string): void {
+  if (value === "") {
+    throw new LedgerError("invalid_config", `${name} is empty`);
+  }
 }
 
 function digest(text: string): Buffer {
