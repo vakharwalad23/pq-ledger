@@ -40,7 +40,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | How used | binding `ARTIFACTS`: create/get/createToken/readTree/log/readFile; writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms) |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29 |
 | Added | 2026-11-28 |
 
 ### Email Service

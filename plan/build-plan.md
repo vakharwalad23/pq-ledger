@@ -10,7 +10,7 @@ Status: `todo` | `in-progress` | `done` | `blocked`
 |---|---|---|---|---|---|
 | S01 | 1, 2 | feat/s01-setup-keygen | - | done | Deployed at ledger.dhruvvakharwala.dev; prod keys k1 (2c01c7ad, 74b3a971) and .env secrets exist only locally, back up.<br>ML-DSA-65 sig type `0xff + "ML-DSA-65"`; vkey base64 may contain `+` (split on first two); signed-note em dash must be written `\u2014`.<br>No go.mod until S04 (go checks skipped); Artifacts namespace is implicit; email DNS records were added by hand. |
 | S02 | 3 | feat/s02-crypto-ts | 1 | done | Hashing is sync `node:crypto` createHash (for transactionSync), signing is Web Crypto JWK; only Node-tested, confirm both in workerd in S05.<br>S04 Go: JCS sorts keys by UTF-16 units, base64 strict, Go json turns lone surrogates into U+FFFD (read invalid vectors raw); hybrid ML-DSA vector is self-signed, Go verify is the cross-check.<br>Receipt: seq 0-based, hashes std base64, received_at unix ms, prev_size = latest checkpoint size at accept; frontier = nodes largest-first (6a may reshape `frontier` table). |
-| S03 | 5 (spike) | spike/s03-artifacts-push | 1 | done | Prod push from deployed DO proven: raw receive-pack (isomorphic-git dropped), `Bearer` token, new repo empty (old oid 0*40), base trees via `readTree`, stale head -> `ng stale ref`; spike repo deleted.<br>S05: worker cannot typecheck crypto-ts (`node:crypto` webcrypto `CryptoKey`/`JsonWebKey` clash with workers types; workers `JsonWebKey` needs `kty`); signing + sync hashing confirmed in workerd.<br>S06: git module built but unwired; add head commit + tree in SQLite, retry, toSeq idempotency, `push_ok`/`push_fail`; flat `checkpoints/` tree grows per seal. |
+| S03 | 5 (spike) | spike/s03-artifacts-push | 1 | done | Push proven from deployed DO (prod) and local simulator: raw receive-pack (isomorphic-git dropped), `Bearer` token, new repo empty (old oid 0*40), base trees via `readTree`; spike repos deleted.<br>S05: worker cannot typecheck crypto-ts (`node:crypto` webcrypto `CryptoKey`/`JsonWebKey` clash with workers types; workers `JsonWebKey` needs `kty`); signing + sync hashing confirmed in workerd.<br>S06: git module built but unwired; add head commit + tree in SQLite, retry, toSeq idempotency, `push_ok`/`push_fail`; stale head `ng` reason differs (prod `stale ref`, git `incorrect old value provided`): treat any `ng` as rejected, re-read HEAD; flat `checkpoints/` tree grows per seal. |
 | S04 | 4 | feat/s04-crypto-go | 3 | todo | |
 | S05 | 6a | feat/s05-ledger-do-append | 3 | todo | tables, append, appendBatch, receipts, proofs |
 | S06 | 5, 6b, 7 | feat/s06-seal-push-provision | 5 spike, 6a | todo | git module, alarm seal, repo provisioning |
@@ -113,7 +113,7 @@ Milestones (dev -> main, tag):
 - Commit message: `seal <fromSeq>-<toSeq> size=<size> root=<rootB64>`
 - Author/committer: `ledger-bot`
 - Push `POST <remote>/git-receive-pack` with `Bearer` short-TTL write token (`repo.createToken("write", 300)`); pack holds only new objects
-- Fast-forward only, never force: old oid = stored head, server rejects a moved head (`stale ref`)
+- Fast-forward only, never force: old oid = stored head, server rejects a moved head with `ng`; reason text varies by server, so treat any `ng` as rejected and re-read HEAD
 - Retry with backoff, idempotent on `toSeq`: fix commit timestamp before push so the SHA is deterministic; skip if HEAD already equals it
 - Return commit SHA
 

@@ -87,7 +87,7 @@ App -> init -> LedgerDO.init -> repo + keys + checkpoint 0 -> witness email
 | Raw smart-HTTP receive-pack, not isomorphic-git | zero deps, no fs, no fetch; isomorphic-git needs parent objects locally and walks the full tree; worker + crypto-ts + git bundle ~23 KiB |
 | Push only objects on written paths, non-thin pack (no deltas) | ~9 objects / ~4 KB per seal; cost tracks path depth, not repo size |
 | Base trees via binding `readTree`, DO keeps head commit + tree | no git fetch; only directories on written paths are read |
-| Ref update old oid = stored head, never force | server compare-and-swap: moved head -> `ng refs/heads/main stale ref`; fast-forward only |
+| Ref update old oid = stored head, never force | server compare-and-swap: moved head -> `ng refs/heads/main <reason>` (prod `stale ref`, git `incorrect old value provided`); match on `ng`, never the reason; fast-forward only |
 | Missing base tree fails the seal | treating it as empty would drop committed files |
 | Commit timestamp fixed before push | commit SHA deterministic, so a retry can check whether HEAD already equals it |
 | Flat `checkpoints/` dir rewritten every seal | O(checkpoint count) tree bytes per push; shard by size prefix if it hurts |
