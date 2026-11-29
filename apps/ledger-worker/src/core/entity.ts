@@ -36,3 +36,8 @@ export function checkWitnessEmail(value: unknown): string {
 export function repoName(entityId: string): string {
   return `${REPO_PREFIX}${entityId}`;
 }
+
+// the origin names the ledger inside every checkpoint, so a note cannot be replayed for another entity
+export function checkpointOrigin(prefix: string, entityId: string): string {
+  return `${prefix}${entityId}`;
+}

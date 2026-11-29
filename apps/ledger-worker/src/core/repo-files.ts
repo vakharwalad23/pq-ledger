@@ -1,8 +1,10 @@
 import {
   type Hash32,
+  type JsonValue,
   type KeysManifest,
   SIGNATURE_ALGORITHMS,
   activeKey,
+  canonicalJson,
   toBase64,
   vkeyFileName,
 } from "@pq-ledger/crypto-ts";
@@ -40,6 +42,14 @@ export interface SealContent {
   readonly entries: Uint8Array;
   // unix ms; names the entries day dir and is the commit time
   readonly sealedAt: number;
+}
+
+export interface EntryLine {
+  readonly seq: number;
+  readonly leafHash: Hash32;
+  readonly receivedAt: number;
+  // canonical event JSON, null in hash_only mode
+  readonly payload: string | null;
 }
 
 export function checkpointPath(size: number): string {
@@ -92,6 +102,21 @@ function utcDayDir(ms: number): string {
     .toISOString()
     .slice(0, ISO_DATE_LENGTH)
     .replaceAll("-", "/");
+}
+
+// one JCS line per entry: same format in both payload modes, and leafHash(UTF-8(canonicalJson(event))) re-derives leaf_hash
+export function entriesFile(entries: readonly EntryLine[]): Uint8Array {
+  const lines = entries.map(({ seq, leafHash, receivedAt, payload }) => {
+    const line: Record<string, JsonValue> = {
+      seq,
+      leaf_hash: toBase64(leafHash),
+      received_at: receivedAt,
+    };
+    // payload was canonicalized at append, so it parses back to the hashed event
+    if (payload !== null) line.event = JSON.parse(payload) as JsonValue;
+    return `${canonicalJson(line)}\n`;
+  });
+  return encoder.encode(lines.join(""));
 }
 
 function readme(entityId: string, origin: string): string {

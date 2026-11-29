@@ -6,7 +6,12 @@ import {
   toBase64,
   verifyNote,
 } from "@pq-ledger/crypto-ts";
-import { checkEntityId, checkWitnessEmail, repoName } from "../core/entity.ts";
+import {
+  checkEntityId,
+  checkWitnessEmail,
+  checkpointOrigin,
+  repoName,
+} from "../core/entity.ts";
 import { LedgerError } from "../core/errors.ts";
 import type { GitIdentity, GitOid } from "../core/git-objects.ts";
 import { buildCommit } from "../core/git-tree.ts";
@@ -61,7 +66,7 @@ export async function provisionLedger(
   if (existing !== null) return { info: existing, outcome: "existing" };
 
   const name = repoName(entityId);
-  const origin = `${deps.originPrefix}${entityId}`;
+  const origin = checkpointOrigin(deps.originPrefix, entityId);
   using repo = await deps.host.open(name, `PQ ledger for ${entityId}`);
   const head = await repo.head();
   const keys = await deps.loadKeys();

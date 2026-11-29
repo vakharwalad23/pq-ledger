@@ -8,3 +8,14 @@ export function parsePayloadMode(value: string): PayloadMode {
     `PAYLOAD_MODE must be full or hash_only, got ${value}`,
   );
 }
+
+export function parsePositiveInt(name: string, value: string): number {
+  const parsed = Number(value);
+  if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(parsed)) {
+    throw new LedgerError(
+      "invalid_config",
+      `${name} must be a positive integer, got ${value}`,
+    );
+  }
+  return parsed;
+}

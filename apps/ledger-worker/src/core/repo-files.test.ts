@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asHash32 } from "@pq-ledger/crypto-ts";
+import {
+  asHash32,
+  canonicalJson,
+  leafHash,
+  toBase64,
+} from "@pq-ledger/crypto-ts";
 import {
   checkpointPath,
+  entriesFile,
   initialRepoFiles,
   sealFiles,
   sealMessage,
@@ -81,4 +87,27 @@ test("seal files land in the UTC day dir of the seal time", () => {
   assert.equal(files[0]?.content, seal.entries);
   assert.equal(decoder.decode(files[1]?.content), NOTE);
   assert.equal(sealMessage(seal), `seal 3-4 size=5 root=${"A".repeat(43)}=`);
+});
+
+test("entries file: one JCS line per entry, event only when stored", () => {
+  const event = { entity_id: "acct_42", event_id: "ev-0", n: 1 };
+  const payload = canonicalJson(event);
+  const leaf = leafHash(new TextEncoder().encode(payload));
+  const text = decoder.decode(
+    entriesFile([
+      { seq: 0, leafHash: leaf, receivedAt: 5, payload },
+      { seq: 1, leafHash: leaf, receivedAt: 6, payload: null },
+    ]),
+  );
+  assert.equal(
+    text,
+    `{"event":${payload},"leaf_hash":"${toBase64(leaf)}","received_at":5,"seq":0}\n` +
+      `{"leaf_hash":"${toBase64(leaf)}","received_at":6,"seq":1}\n`,
+  );
+  const [first = ""] = text.split("\n");
+  const line = JSON.parse(first) as { event: typeof event; leaf_hash: string };
+  const rederived = leafHash(
+    new TextEncoder().encode(canonicalJson(line.event)),
+  );
+  assert.equal(toBase64(rederived), line.leaf_hash);
 });
