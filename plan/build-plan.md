@@ -122,14 +122,14 @@ Milestones (dev -> main, tag):
 One instance per entity (`idFromName(entity_id)`).
 
 SQLite tables:
-- `entries(seq INTEGER PK, leaf_hash BLOB, payload TEXT NULL, received_at INTEGER, sealed INTEGER DEFAULT 0)`
-- `frontier(level INTEGER PK, hash BLOB)`
+- `entries(seq INTEGER PK, event_id TEXT UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at INTEGER, prev_size INTEGER)`; sealed iff `seq < last_sealed_size` (no per-entry flag)
+- `frontier(level INTEGER PK, hash BLOB)`: one row per set bit of size
 - `checkpoints(size INTEGER PK, root BLOB, note TEXT, commit_sha TEXT, created_at INTEGER)`
 - `meta(key TEXT PK, value TEXT)`: `entity_id`, `repo_name`, `head_sha`, `last_sealed_size`, `witness_email`, `last_witness_size`, `last_witness_at`, `key_name`
 
 RPC methods:
 - `init(entity_id, witness_email)`: provision repo via #7, write meta
-- `append(event)`: validate, canonicalize, leaf hash, assign seq, insert, update frontier, schedule alarm if none, return receipt
+- `append(event)`: validate, canonicalize, leaf hash (canonical event only), dedupe `event_id`, assign seq, insert, update frontier, schedule alarm if none (S06), return receipt
 - `appendBatch(events[])`: same, single transaction
 - `getReceipt(seq)`
 - `getCheckpoint(size?)`: latest or specific
@@ -154,6 +154,7 @@ Alarm handler (single alarm, multiplexed):
 Invariants:
 - seq strictly increasing, no gaps
 - never mutate or delete `entries`
+- one entity per DO: first write pins `meta.entity_id`
 - checkpoint size monotonic
 
 ## 7. Repo Provisioning Module
@@ -268,7 +269,7 @@ Commands:
 ## 15. Test Suite
 
 - Shared test vectors: canonical JSON, leaf, node, roots, proofs, checkpoints, signed notes (TS + Go)
-- DO unit tests (`@cloudflare/vitest-pool-workers`): append ordering, concurrent appends, alarm seal, idempotent push, witness scheduling
+- DO unit tests (`@cloudflare/vitest-plugin`, renamed from vitest-pool-workers): append ordering, concurrent appends, alarm seal, idempotent push, witness scheduling
 - Git push integration test against a real Artifacts repo
 - CLI tests: intact repo, edited entry, deleted entry, reordered entries, forged checkpoint, rolled-back history, force-pushed history
 - Load test: appends/sec per DO, seal time vs batch size

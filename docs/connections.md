@@ -15,7 +15,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | From | To | Transport | Auth | Data | Failure behavior | Status |
 |---|---|---|---|---|---|---|
 | SDK | Worker | HTTPS JSON | HMAC `X-Ledger-Sig` + `X-Ledger-Ts` | event envelope -> receipt | retry with `event_id` idempotency | (planned) |
-| Worker | LedgerDO | DO RPC | internal | event, entity_id, request_id | error mapped to HTTP | (planned) |
+| Worker | LedgerDO | DO RPC, `idFromName(entity_id)` | internal | event(s) or read args + request_id -> receipt(s) / proof | thrown error keeps `code` across RPC; worker maps to HTTP (planned) | DO side built (S05); worker calls (planned) |
 | LedgerDO | Artifacts | git smart HTTP `POST <remote>/git-receive-pack`, `report-status`, no side-band | `Authorization: Bearer <write token>`, 300s TTL | ref update `<head or 0*40> <new> refs/heads/main` + pack of new objects | non-2xx -> `LedgerError` `git_push_http`; head moved -> `ng` (reason text varies by server); retry/backoff + idempotent on toSeq (planned) | adapter built, proven in prod and local simulator (S03); wiring (planned) |
 | LedgerDO | Artifacts binding | binding | account | create repo, tokens, `readTree` for base trees, `log`/`readFile` readback | missing tree -> `LedgerError` `missing_git_tree` | `readTree` reader built; rest (planned) |
 | LedgerDO | Secrets Store | binding | account | ML-DSA / Ed25519 JWK | seal aborts, alert | (planned) |
@@ -66,22 +66,31 @@ Every path currently returns `404 {"error":"not_found"}` until routes are built.
 
 ## LedgerDO RPC
 
-| Method | Input | Output | Status |
-|---|---|---|---|
-| init | entity_id, witness_email | repo info | (planned) |
-| append | event | receipt | (planned) |
-| appendBatch | event[] | receipt[] | (planned) |
-| getReceipt | seq | receipt | (planned) |
-| getCheckpoint | size? | signed note | (planned) |
-| getInclusionProof | seq, size | proof | (planned) |
-| getConsistencyProof | old, new | proof | (planned) |
-| setWitnessEmail | email | ok | (planned) |
-| issueAuditToken | ttl | token | (planned) |
-| status | - | status | (planned) |
+Every method takes `requestId` last (logged as `request_id`). Methods are sync; callers get a promise.
+
+| Method | Input | Output | Errors | Status |
+|---|---|---|---|---|
+| init | entity_id, witness_email | repo info | - | (planned) |
+| append | event, requestId | `Receipt` | `invalid_event`, `entity_mismatch`, `event_id_conflict` | built |
+| appendBatch | event[], requestId | `Receipt[]` (input order) | same as append; empty batch -> `invalid_event`; any error rolls back the batch | built |
+| getReceipt | seq, requestId | `Receipt` as first issued | `not_found` | built |
+| getCheckpoint | size? | signed note | - | (planned) |
+| getInclusionProof | seq, size, requestId | `InclusionProof` | `not_found` (empty ledger), `invalid_range` (seq >= size or size > tree size) | built |
+| getConsistencyProof | oldSize, newSize, requestId | `ConsistencyProof` | `not_found` (empty ledger), `invalid_range` (old > new or new > tree size) | built |
+| setWitnessEmail | email | ok | - | (planned) |
+| issueAuditToken | ttl | token | - | (planned) |
+| status | - | status | - | (planned) |
+
+- Proof sizes are any size <= tree size; signed checkpoint sizes only once seal exists (planned)
+- Error codes: `LedgerError` (`apps/ledger-worker/src/core/errors.ts`) or `CryptoError` from crypto-ts; `invalid_config` if `PAYLOAD_MODE` is not `full`/`hash_only` (DO construction)
 
 ## Payloads
 
-- Envelope: `event_id`, `type`, `entity_id`, `ts`, `actor`, `ip`, `device`, `data`
+- Envelope: `event_id`, `type`, `entity_id`, `ts`, `actor`, `ip`, `device`, `data` (field validation in Worker, planned)
+- LedgerDO event input (`LedgerEvent`, `apps/ledger-worker/src/core/event.ts`): JSON object, non-empty string `event_id` and `entity_id`, JCS-canonicalizable (finite numbers, no lone surrogates)
+- Leaf: `leafHash(UTF-8(canonicalJson(event)))` over the whole event as received; `full` mode stores that canonical JSON as `payload`, `hash_only` stores none
+- `InclusionProof` (crypto-ts `contract.ts`): `entity_id`, `seq`, `size`, `leaf_hash`, `proof` (RFC 9162 audit path, std base64, leaf side first)
+- `ConsistencyProof` (crypto-ts `contract.ts`): `entity_id`, `old_size`, `new_size`, `proof` (RFC 9162, std base64); Go types (planned, S10)
 - Receipt (`Receipt` in `packages/crypto-ts/src/contract.ts`, `go/crypto/contract.go`): `entity_id` string, `seq` 0-based leaf index, `leaf_hash` std base64, `received_at` unix ms, `prev_size` latest signed checkpoint size when accepted
 - Hashes in JSON: standard padded base64 (same as checkpoint root); shared vectors use hex
 - Merkle (RFC 9162): leaf `SHA-256(0x00 || bytes)`, node `SHA-256(0x01 || l || r)`, empty root `SHA-256("")`
