@@ -5,18 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  type KeyEntry,
   SIG_TYPE_ED25519,
   SIG_TYPE_MLDSA65,
+  isKeysManifest,
   keyId,
   toHex,
 } from "@pq-ledger/crypto-ts";
-import {
-  KeygenError,
-  generateKeys,
-  isKeysManifest,
-  type KeyEntry,
-  type RotationManifest,
-} from "./keygen.ts";
+import { KeygenError, generateKeys, type RotationManifest } from "./keygen.ts";
 import { runKeygen } from "./main.ts";
 
 const NAME = "example.com.ledger.k1";

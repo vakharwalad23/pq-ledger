@@ -1,15 +1,18 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { isValidKeyName } from "@pq-ledger/crypto-ts";
+import {
+  type KeysManifest,
+  MANIFEST_VERSION,
+  isKeysManifest,
+  isValidKeyName,
+  vkeyFileName,
+} from "@pq-ledger/crypto-ts";
 import {
   KeygenError,
-  MANIFEST_VERSION,
   generateKeys,
-  isKeysManifest,
   rotate,
   type GeneratedKey,
-  type KeysManifest,
   type RotationManifest,
 } from "./keygen.ts";
 import { log } from "./log.ts";
@@ -123,7 +126,7 @@ async function writeKeyFiles(
       mode: PRIVATE_FILE_MODE,
     });
     await writeFile(
-      join(out, "keys", `ledger-${file}.pub`),
+      join(out, "keys", vkeyFileName(entry.alg)),
       `${entry.vkey}\n`,
       {
         flag: "wx",

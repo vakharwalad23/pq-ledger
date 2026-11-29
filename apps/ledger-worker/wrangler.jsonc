@@ -31,6 +31,11 @@
       "secret_name": "ED25519_PRIVATE_KEY",
     },
     {
+      "binding": "KEYS_JSON",
+      "store_id": "0a9a9f64a77b466ba6a9b911236e1c4c",
+      "secret_name": "KEYS_JSON",
+    },
+    {
       "binding": "API_HMAC_SECRET",
       "store_id": "0a9a9f64a77b466ba6a9b911236e1c4c",
       "secret_name": "API_HMAC_SECRET",
@@ -44,6 +49,7 @@
   "vars": {
     "ORIGIN_PREFIX": "dhruvvakharwala.dev/ledger/v1/",
     "KEY_NAME": "dhruvvakharwala.dev.ledger.k1",
+    "GIT_AUTHOR_EMAIL": "ledger@dhruvvakharwala.dev",
     "SEAL_INTERVAL_MS": "5000",
     "MAX_BATCH": "500",
     "WITNESS_EMAIL_HOUR": "9",

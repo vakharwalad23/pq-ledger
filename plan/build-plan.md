@@ -13,7 +13,7 @@ Status: `todo` | `in-progress` | `done` | `blocked`
 | S03 | 5 (spike) | spike/s03-artifacts-push | 1 | done | Push proven from deployed DO (prod) and local simulator: raw receive-pack (isomorphic-git dropped), `Bearer` token, new repo empty (old oid 0*40), base trees via `readTree`; spike repos deleted.<br>S05: worker cannot typecheck crypto-ts (`node:crypto` webcrypto `CryptoKey`/`JsonWebKey` clash with workers types; workers `JsonWebKey` needs `kty`); signing + sync hashing confirmed in workerd.<br>S06: git module built but unwired; add head commit + tree in SQLite, retry, toSeq idempotency, `push_ok`/`push_fail`; stale head `ng` reason differs (prod `stale ref`, git `incorrect old value provided`): treat any `ng` as rejected, re-read HEAD; flat `checkpoints/` tree grows per seal. |
 | S04 | 4 | feat/s04-crypto-go | 3 | done | `go/crypto` (module `github.com/vakharwalad23/pq-ledger/go`): `CanonicalJSON` takes JSON text (`json.Marshal` Go values first); sizes `uint64`, checkpoint capped 2^53-1; errors are `Err*` sentinels with the TS code texts; `SignerFromJWK` takes Web Crypto JWK bytes.<br>ML-DSA-65 via circl v1.6.5 until stdlib `crypto/mldsa` is public; Go-signed notes verify in crypto-ts and vice versa; `signed-note.json` gained `jwk` test-only keys.<br>S09/S10: staticcheck via `go run ...@v0.8.2` (a go1.24-built binary cannot load the module); no CI workflow yet, Go gates are local; in Go source write the em dash as `\xe2\x80\x94`, never a raw char. |
 | S05 | 6a | feat/s05-ledger-do-append | 3 | done | Leaf = `leafHash(canonicalJson(event))`, event only; dedupe on `event_id` (other content -> `event_id_conflict`); `prev_size` stored per entry; no `sealed` column (sealed iff seq < `last_sealed_size`); first append pins `meta.entity_id`.<br>S06: append does not schedule the alarm yet (`setAlarm` needs `alarm()`); `init`, `getCheckpoint`, `status` left; schema is `CREATE TABLE IF NOT EXISTS`, no migrations (nothing deployed), `checkpoints.commit_sha` NOT NULL.<br>DO tests run in workerd via `@cloudflare/vitest-plugin`: wrap RPC calls in `Promise.resolve` before `expect().rejects`. S08: RPC errors keep `code`, DO does not log failures. S10: Go proof types not added. |
-| S06 | 5, 6b, 7 | feat/s06-seal-push-provision | 5 spike, 6a | todo | git module, alarm seal, repo provisioning |
+| S06 | 5, 6b, 7 | feat/s06-seal-push-provision | 5 spike, 6a | done | Built: `init` provisions `entity-<id>` (README, keys, signed checkpoint 0 + latest; adopts a crash-left root commit); alarm seal (pending seal saved before push, one commit per backlog, `seal_fail` + 60 s retry); HEAD-checked 3-try push; `getCheckpoint`, `status`; JSONL `canonicalJson({event?, leaf_hash, received_at, seq})`.<br>Deploy: create prod `KEYS_JSON` secret first (README); new var `GIT_AUTHOR_EMAIL`; no `last_sealed_size`/`key_name` meta (sealed size = max checkpoint size).<br>S07: witness job joins the same alarm (reschedule = min of seal, witness) + `setWitnessEmail`; S08: `issueAuditToken`, worker maps RPC error codes; append before init allowed, sealing waits for the repo. |
 | S07 | 8, 9 | feat/s07-witness | 6b | todo | |
 | S08 | 10, 11 | feat/s08-api-tokens | 6b | todo | |
 | S09 | 12 | feat/s09-sdks | 11 | todo | |
@@ -125,7 +125,7 @@ SQLite tables:
 - `entries(seq INTEGER PK, event_id TEXT UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at INTEGER, prev_size INTEGER)`; sealed iff `seq < last_sealed_size` (no per-entry flag)
 - `frontier(level INTEGER PK, hash BLOB)`: one row per set bit of size
 - `checkpoints(size INTEGER PK, root BLOB, note TEXT, commit_sha TEXT, created_at INTEGER)`
-- `meta(key TEXT PK, value TEXT)`: `entity_id`, `repo_name`, `head_sha`, `last_sealed_size`, `witness_email`, `last_witness_size`, `last_witness_at`, `key_name`
+- `meta(key TEXT PK, value TEXT)`: `entity_id`, `repo_name`, `head_sha`, `head_tree`, `pending_seal`, `witness_email`, `last_witness_size`, `last_witness_at`; sealed size = max checkpoint size
 
 RPC methods:
 - `init(entity_id, witness_email)`: provision repo via #7, write meta
@@ -163,7 +163,8 @@ Invariants:
 - Initial commit:
   - `README.md` (verify instructions)
   - `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub`, `keys/keys.json`
-  - `checkpoints/0` (empty tree checkpoint, signed)
+  - `checkpoints/0` and `checkpoints/latest` (empty tree checkpoint, signed)
+- Public keys from Secrets Store `KEYS_JSON`; signers must be its active keys
 - Store `repo_name`, initial `head_sha` in DO meta
 - Idempotent: if repo exists, read HEAD and reuse
 

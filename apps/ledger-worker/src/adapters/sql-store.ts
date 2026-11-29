@@ -1,6 +1,6 @@
 import { type Frontier, type Hash32, asHash32 } from "@pq-ledger/crypto-ts";
 import { LedgerError } from "../core/errors.ts";
-import type { EntryRow, LedgerStore } from "../service/ledger.ts";
+import type { EntryRow, LedgerStore, MetaKey } from "../service/ledger.ts";
 
 // no `sealed` column: seq < meta.last_sealed_size means sealed, so entries are never updated
 const SCHEMA = `
@@ -29,9 +29,18 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `;
 
-const ENTITY_ID_KEY = "entity_id";
+const ENTITY_ID_KEY = "entity_id" as const;
 const ENTRY_COLUMNS =
   "seq, event_id, leaf_hash, payload, received_at, prev_size";
+const CHECKPOINT_COLUMNS = "size, root, note, commit_sha, created_at";
+
+type CheckpointRecord = {
+  size: number;
+  root: ArrayBuffer;
+  note: string;
+  commit_sha: string;
+  created_at: number;
+};
 
 type EntryRecord = {
   seq: number;
@@ -67,22 +76,42 @@ export function sqlLedgerStore(storage: DurableObjectStorage): LedgerStore {
     return record === undefined ? null : toEntryRow(record);
   };
 
+  const readMeta = (key: MetaKey | typeof ENTITY_ID_KEY): string | null => {
+    const [record] = sql
+      .exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)
+      .toArray();
+    return record?.value ?? null;
+  };
+
   return {
     transaction: (fn) => storage.transactionSync(fn),
-    entityId: () => {
-      const [record] = sql
-        .exec<{ value: string }>(
-          "SELECT value FROM meta WHERE key = ?",
-          ENTITY_ID_KEY,
-        )
-        .toArray();
-      return record?.value ?? null;
-    },
+    entityId: () => readMeta(ENTITY_ID_KEY),
     setEntityId: (entityId) => {
       sql.exec(
         "INSERT INTO meta (key, value) VALUES (?, ?)",
         ENTITY_ID_KEY,
         entityId,
+      );
+    },
+    meta: readMeta,
+    setMeta: (key, value) => {
+      sql.exec(
+        "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        key,
+        value,
+      );
+    },
+    deleteMeta: (key) => {
+      sql.exec("DELETE FROM meta WHERE key = ?", key);
+    },
+    insertCheckpoint: (checkpoint) => {
+      sql.exec(
+        `INSERT INTO checkpoints (${CHECKPOINT_COLUMNS}) VALUES (?, ?, ?, ?, ?)`,
+        checkpoint.size,
+        checkpoint.root,
+        checkpoint.note,
+        checkpoint.commitSha,
+        checkpoint.createdAt,
       );
     },
     frontier: () => ({
@@ -106,7 +135,37 @@ export function sqlLedgerStore(storage: DurableObjectStorage): LedgerStore {
       );
       writeFrontierTop(sql, frontier);
     },
+    checkpoint: (size) => {
+      const [record] = (
+        size === null
+          ? sql.exec<CheckpointRecord>(
+              `SELECT ${CHECKPOINT_COLUMNS} FROM checkpoints ORDER BY size DESC LIMIT 1`,
+            )
+          : sql.exec<CheckpointRecord>(
+              `SELECT ${CHECKPOINT_COLUMNS} FROM checkpoints WHERE size = ?`,
+              size,
+            )
+      ).toArray();
+      return record === undefined
+        ? null
+        : {
+            size: record.size,
+            root: toHash(record.root),
+            note: record.note,
+            commitSha: record.commit_sha,
+            createdAt: record.created_at,
+          };
+    },
     entry: (seq) => findEntry("seq", seq),
+    entries: (fromSeq, toSeq) =>
+      sql
+        .exec<EntryRecord>(
+          `SELECT ${ENTRY_COLUMNS} FROM entries WHERE seq BETWEEN ? AND ? ORDER BY seq`,
+          fromSeq,
+          toSeq,
+        )
+        .toArray()
+        .map(toEntryRow),
     entryByEventId: (eventId) => findEntry("event_id", eventId),
     leafHashes: (size) =>
       sql

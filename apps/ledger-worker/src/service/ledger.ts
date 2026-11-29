@@ -23,15 +23,34 @@ export interface EntryRow {
   readonly prevSize: number;
 }
 
+export type MetaKey =
+  "repo_name" | "head_sha" | "head_tree" | "witness_email" | "pending_seal";
+
+export interface CheckpointRow {
+  readonly size: number;
+  readonly root: Hash32;
+  readonly note: string;
+  readonly commitSha: string;
+  readonly createdAt: number;
+}
+
 export interface LedgerStore {
   transaction<T>(fn: () => T): T;
   entityId(): string | null;
   setEntityId(entityId: string): void;
+  meta(key: MetaKey): string | null;
+  setMeta(key: MetaKey, value: string): void;
+  deleteMeta(key: MetaKey): void;
+  insertCheckpoint(checkpoint: CheckpointRow): void;
+  // null: the latest checkpoint
+  checkpoint(size: number | null): CheckpointRow | null;
   frontier(): Frontier;
   // frontier is the stored one plus this entry's leaf
   appendEntry(entry: EntryRow, frontier: Frontier): void;
   entry(seq: number): EntryRow | null;
   entryByEventId(eventId: string): EntryRow | null;
+  // inclusive range, ordered by seq
+  entries(fromSeq: number, toSeq: number): EntryRow[];
   leafHashes(size: number): Hash32[];
   latestCheckpointSize(): number;
 }
@@ -62,7 +81,7 @@ export function appendEvents(
     const receivedAt = options.now();
     let frontier = store.frontier();
     return [first, ...rest].map((event) => {
-      checkEntity(entityId, event);
+      checkEntity(entityId, event.entityId);
       const existing = store.entryByEventId(event.eventId);
       if (existing !== null) {
         return {
@@ -83,6 +102,44 @@ export function appendEvents(
       return { receipt: toReceipt(entityId, entry), duplicate: false };
     });
   });
+}
+
+export interface LedgerStatus {
+  readonly entity_id: string | null;
+  readonly size: number;
+  readonly sealed_size: number;
+  readonly pending: number;
+  readonly repo: string | null;
+  readonly head_sha: string | null;
+}
+
+export function readStatus(store: LedgerStore): LedgerStatus {
+  const size = store.frontier().size;
+  const sealedSize = store.latestCheckpointSize();
+  return {
+    entity_id: store.entityId(),
+    size,
+    sealed_size: sealedSize,
+    pending: size - sealedSize,
+    repo: store.meta("repo_name"),
+    head_sha: store.meta("head_sha"),
+  };
+}
+
+export function readCheckpoint(
+  store: LedgerStore,
+  size: number | null,
+): CheckpointRow {
+  const checkpoint = store.checkpoint(size);
+  if (checkpoint === null) {
+    throw new LedgerError(
+      "not_found",
+      size === null
+        ? "ledger has no checkpoint"
+        : `no checkpoint at size ${String(size)}`,
+    );
+  }
+  return checkpoint;
 }
 
 export function readReceipt(store: LedgerStore, seq: number): Receipt {
@@ -125,18 +182,18 @@ export function readConsistencyProof(
 }
 
 // one DO serves one entity; the first write pins it so a misrouted event cannot land here
-function pinEntity(store: LedgerStore, entityId: string): string {
+export function pinEntity(store: LedgerStore, entityId: string): string {
   const pinned = store.entityId();
   if (pinned !== null) return pinned;
   store.setEntityId(entityId);
   return entityId;
 }
 
-function checkEntity(entityId: string, event: CanonicalEvent): void {
-  if (event.entityId !== entityId) {
+export function checkEntity(pinned: string, entityId: string): void {
+  if (entityId !== pinned) {
     throw new LedgerError(
       "entity_mismatch",
-      `event for ${event.entityId} sent to ledger ${entityId}`,
+      `request for ${entityId} sent to ledger ${pinned}`,
     );
   }
 }
