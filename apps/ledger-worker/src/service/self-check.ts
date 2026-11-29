@@ -16,7 +16,7 @@ import {
 } from "./ledger.ts";
 import type { RepoHost } from "./repo.ts";
 
-export type SelfCheckFault =
+type SelfCheckFault =
   "head_moved" | "latest_mismatch" | "bad_signature" | "root_mismatch";
 
 export interface SelfCheckDeps {
@@ -27,7 +27,7 @@ export interface SelfCheckDeps {
   readonly now: () => number;
 }
 
-export interface SelfCheckResult {
+interface SelfCheckResult {
   readonly size: number;
   readonly commitSha: string;
   readonly remoteSha: string | null;

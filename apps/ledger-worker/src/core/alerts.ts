@@ -1,4 +1,4 @@
-export const ALERT_KINDS = [
+const ALERT_KINDS = [
   "seal_failing",
   "signing_failed",
   "backlog",
@@ -6,7 +6,7 @@ export const ALERT_KINDS = [
   "self_check_failed",
 ] as const;
 
-export type AlertKind = (typeof ALERT_KINDS)[number];
+type AlertKind = (typeof ALERT_KINDS)[number];
 
 // sign_failed: the seal failed before a pending seal was saved (keys, signing); push_failed: after it
 export type SealOutcome = "idle" | "sealed" | "sign_failed" | "push_failed";
@@ -42,7 +42,7 @@ export interface AlertUpdate {
   readonly cleared: readonly AlertKind[];
 }
 
-export interface AlertMessage {
+interface AlertMessage {
   readonly subject: string;
   readonly text: string;
 }
