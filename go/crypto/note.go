@@ -135,6 +135,15 @@ func SignNote(text string, signers []NoteSigner) (string, error) {
 
 // C2SP / x/mod semantics: unknown keys are skipped, a bad signature from a known key rejects the note
 func VerifyNote(note string, verifiers []NoteVerifier) (VerifiedNote, error) {
+	v, err := verifyKnownSignatures(note, verifiers)
+	if err == nil && len(v.Verified) == 0 {
+		return VerifiedNote{}, errorf(ErrInvalidSignature, "no signature from a known key")
+	}
+	return v, err
+}
+
+// like VerifyNote, but a note with no known signature verifies with none
+func verifyKnownSignatures(note string, verifiers []NoteVerifier) (VerifiedNote, error) {
 	split := strings.LastIndex(note, signatureSeparator)
 	if split < 0 {
 		return VerifiedNote{}, errorf(ErrInvalidNote, "no blank line before signatures")
@@ -177,9 +186,6 @@ func VerifyNote(note string, verifiers []NoteVerifier) (VerifiedNote, error) {
 			return VerifiedNote{}, errorf(ErrInvalidSignature, "bad signature from %s", sig.name)
 		}
 		verified = append(verified, v)
-	}
-	if len(verified) == 0 {
-		return VerifiedNote{}, errorf(ErrInvalidSignature, "no signature from a known key")
 	}
 	return VerifiedNote{Text: text, Verified: verified}, nil
 }

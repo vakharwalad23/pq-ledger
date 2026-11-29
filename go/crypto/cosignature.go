@@ -59,6 +59,12 @@ func CosignerFromVkey(vkey string) (NoteVerifier, error) {
 	return NoteVerifier{Name: name, KeyID: id, Algorithm: alg.name, verify: verify}, nil
 }
 
+// VerifyCosignatures checks the signature lines of a .cosig file against a checkpoint text and returns the witnesses that signed it; none is not an error.
+func VerifyCosignatures(checkpoint, cosigs string, witnesses []NoteVerifier) ([]NoteVerifier, error) {
+	v, err := verifyKnownSignatures(checkpoint+"\n"+cosigs, witnesses)
+	return v.Verified, err
+}
+
 // Ed25519 cosignatures cover every checkpoint line, extensions included
 func ed25519CosigVerifier(_ string, publicKey []byte) (verifyFunc, error) {
 	verify, err := ed25519Verifier(publicKey)

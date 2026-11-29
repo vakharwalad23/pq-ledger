@@ -159,3 +159,26 @@ func writeCosignatureVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestVerifyCosignaturesAcceptsUnknownOnlyAndRejectsBad(t *testing.T) {
+	var v cosignatureVectors
+	loadVector(t, "cosignature", &v)
+	ed, mldsa := v.Cosigners[0], v.Cosigners[1]
+	edKey, err := CosignerFromVkey(ed.Vkey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := VerifyCosignatures(v.Checkpoint, mldsa.Line, []NoteVerifier{edKey}); err != nil || len(got) != 0 {
+		t.Errorf("unknown-only file = %v, %v; want none, nil", got, err)
+	}
+	if got, err := VerifyCosignatures(v.Checkpoint, ed.Line+mldsa.Line, []NoteVerifier{edKey}); err != nil || len(got) != 1 {
+		t.Errorf("file with pinned witness = %v, %v; want it", got, err)
+	}
+	forged := strings.Replace(v.Checkpoint, "\n42\n", "\n43\n", 1)
+	if _, err := VerifyCosignatures(forged, ed.Line, []NoteVerifier{edKey}); !errors.Is(err, ErrInvalidSignature) {
+		t.Errorf("forged checkpoint = %v, want invalid_signature", err)
+	}
+	if _, err := VerifyCosignatures(v.Checkpoint, "junk\n", nil); !errors.Is(err, ErrInvalidNote) {
+		t.Errorf("malformed file = %v, want invalid_note", err)
+	}
+}
