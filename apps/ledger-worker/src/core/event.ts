@@ -4,6 +4,7 @@ import {
   canonicalJson,
   leafHash,
 } from "@pq-ledger/crypto-ts";
+import { isEntityId } from "./entity.ts";
 import { LedgerError } from "./errors.ts";
 
 export interface LedgerEvent {
@@ -35,10 +36,10 @@ export function canonicalizeEvent(input: unknown): CanonicalEvent {
       "event_id must be a non-empty string",
     );
   }
-  if (!isNonEmptyString(entityId)) {
+  if (!isEntityId(entityId)) {
     throw new LedgerError(
       "invalid_event",
-      "entity_id must be a non-empty string",
+      "entity_id must be letters, digits, '.', '_' or '-'",
     );
   }
   const json = toCanonicalJson(input as JsonValue);

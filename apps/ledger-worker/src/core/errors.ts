@@ -5,6 +5,8 @@ type LedgerErrorCode =
   | "git_push_http"
   | "invalid_config"
   | "invalid_event"
+  | "invalid_entity_id"
+  | "invalid_email"
   | "entity_mismatch"
   | "event_id_conflict"
   | "not_found"
