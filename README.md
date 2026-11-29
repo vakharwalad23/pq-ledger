@@ -110,7 +110,7 @@ c, err := sdk.New(sdk.Config{BaseURL: baseURL, HMACSecret: secret})
 receipt, err := c.Append(ctx, "user-42", sdk.Event{EventID: "order-77:v3", Type: "record_updated", TS: time.Now().UnixMilli(), Data: order})
 ```
 
-- Methods: `init`, `append`, `appendBatch` (atomic, <= `MAX_BATCH`), `getCheckpoint` (latest signed note), `getInclusionProof(seq, size)`.
+- Methods: `init`, `append`, `appendBatch` (atomic, <= `MAX_BATCH`), `getCheckpoint` (latest signed note), `getInclusionProof(seq, size)`; Go also `ResendWitness` (email the latest checkpoint now).
 - Retries 429, 5xx and network errors (3 attempts) with the same `event_id`; resending an `event_id` with other content fails `event_id_conflict`.
 - `hash_only`: `data` is sent as `{ "sha256": dataHash(data) }`; keep the original `data` to recompute the leaf.
 - Errors: `LedgerClientError` / `*sdk.APIError` with `code`, status and `request_id` to quote.
@@ -145,6 +145,26 @@ cd go && LEDGER_IT_ENTITY=<entity> LEDGER_LOAD_ENTITY=<entity> LEDGER_IT_WITNESS
 - `TestLoad`: batches of 1, 100, 500 events; logs events/s, p50 request latency, append-to-checkpoint time. Use a dedicated entity.
 - Any env var unset -> skipped. `TestRealRepo` needs an https remote, so not `pnpm dev` (clone refuses http).
 - Re-init with the entity's current witness address, or its witness history restarts.
+
+## Tamper demo
+
+An attacker with Cloudflare account access rewrites one entry in a live repo; the witness email exposes it.
+
+```
+set -a && . ./.env && set +a      # plus a wrangler login with Artifacts access
+cd go && LEDGER_IT_WITNESS=<inbox> \
+  go test -tags integration -count=1 -v -run TestTamperDemo ./cmd/ledger-verify
+```
+
+1. Fresh entity `tamper-demo-<id>`, 100 events in 10 seals, witness email for size 100 sent now (log prints its root).
+2. Auditor clone + `compare` with that checkpoint: intact.
+3. Attacker edits seq 42, recomputes the roots, re-signs checkpoints 50-100 with its own key and adds it to `keys/`.
+4. Attacker rewrites history from `seal 40-` and force-pushes with a `wrangler artifacts repos issue-token --scope write` token (Artifacts accepts it).
+5. Re-clone: `check` alone passes (the repo trusts the attacker key); `check --keys` with `/.well-known/ledger-keys.json` and `compare --checkpoint <email>` report TAMPERED, first bad seq 40.
+
+- Location granularity is one seal: one held root bounds the edit to 40..49 (pinned keys) / 40..99 (email), never seq 42 itself.
+- Record: terminal running the test next to the witness inbox; match the `held ... root` line with the email.
+- Each run leaves a permanent broken entity and repo (no more seals; its daily self-check raises `self_check_failed` to `ALERT_EMAIL`). Delete with `wrangler artifacts repos delete entity-<id> --namespace ledger` if wanted (the self-check then reports `check_error`).
 
 ## Docs
 

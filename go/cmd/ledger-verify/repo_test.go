@@ -27,6 +27,7 @@ const (
 	checkpoint5    = "checkpoints/5"
 	latest         = "checkpoints/latest"
 	noSeq          = -1
+	forgedData     = `{"forged":true}`
 )
 
 type repoVector struct {
@@ -205,29 +206,80 @@ func signCheckpoint(t *testing.T, origin string, leaves []crypto.Hash, signers [
 	return note
 }
 
-// forcePush rewrites entry seq (new leaf, event dropped), re-signs every later checkpoint and trusts its key in keys.json
-func (a attacker) forcePush(t *testing.T, v repoVector, seq int) map[string]string {
+// forge rewrites the event data at seq (leaf recomputed), re-signs every later checkpoint and trusts the attacker's key
+func (a attacker) forge(t *testing.T, files map[string]string, seq uint64) map[string]string {
 	t.Helper()
-	files := maps.Clone(v.Files)
-	leaves := vectorLeaves(t, files)
-	leaves[seq] = crypto.LeafHash([]byte("forged"))
-	path, index := firstSeal, seq
-	if seq >= 3 {
-		path, index = secondSeal, seq-3
-	}
-	lines := splitLines(files[path])
-	forged, err := json.Marshal(map[string]any{"leaf_hash": encodeHash(leaves[seq]), "received_at": 1, "seq": seq})
+	s, err := checkRepo(toFS(files), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines[index] = string(forged)
-	files[path] = joinLines(lines)
-	for _, size := range []int{3, 5} {
-		if size > seq {
-			files[checkpointsDir+"/"+strconv.Itoa(size)] = signCheckpoint(t, v.Origin, leaves[:size], a.signers)
+	files = maps.Clone(files)
+	leaves := slices.Clone(s.leaves)
+	leaves[seq] = forgeEntry(t, files, seq)
+	for _, c := range s.checkpoints {
+		if c.size > seq {
+			files[c.path] = signCheckpoint(t, s.origin, leaves[:c.size], a.signers)
 		}
 	}
-	files[latest] = files[checkpoint5]
+	files[latest] = files[s.checkpoints[len(s.checkpoints)-1].path]
+	a.trust(t, files)
+	return files
+}
+
+// forgeEntry swaps the event data of entry seq in files and returns the entry's new leaf
+func forgeEntry(t *testing.T, files map[string]string, seq uint64) crypto.Hash {
+	t.Helper()
+	for path, content := range files {
+		if !strings.HasPrefix(path, entriesDir+"/") {
+			continue
+		}
+		lines := splitLines(content)
+		for i, line := range lines {
+			var entry map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if string(entry["seq"]) != strconv.FormatUint(seq, 10) {
+				continue
+			}
+			// an entry without an event carries only its leaf, so any leaf replays
+			leaf := crypto.LeafHash([]byte(forgedData))
+			if raw, ok := entry["event"]; ok {
+				var event map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &event); err != nil {
+					t.Fatal(err)
+				}
+				event["data"] = json.RawMessage(forgedData)
+				eventJSON := canonical(t, event)
+				leaf = crypto.LeafHash(eventJSON)
+				entry["event"] = eventJSON
+			}
+			entry["leaf_hash"] = json.RawMessage(strconv.Quote(encodeHash(leaf)))
+			lines[i] = string(canonical(t, entry))
+			files[path] = joinLines(lines)
+			return leaf
+		}
+	}
+	t.Fatalf("no entry with seq %d", seq)
+	return crypto.Hash{}
+}
+
+func canonical(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := crypto.CanonicalJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// trust adds the attacker's keys to keys.json and swaps the pub files, as a rotation would
+func (a attacker) trust(t *testing.T, files map[string]string) {
+	t.Helper()
 	var manifest struct {
 		Version int                 `json:"version"`
 		Keys    []map[string]string `json:"keys"`
@@ -244,7 +296,6 @@ func (a attacker) forcePush(t *testing.T, v repoVector, seq int) map[string]stri
 	for _, k := range a.keys {
 		files[pubFile(k["alg"])] = k["vkey"] + "\n"
 	}
-	return files
 }
 
 func TestCheckIntactVector(t *testing.T) {
@@ -371,10 +422,10 @@ func TestForcePush(t *testing.T) {
 	v := loadVector(t)
 	a := newAttacker(t)
 	for _, tt := range []struct {
-		seq    int
+		seq    uint64
 		anchor int64
 	}{{3, 3}, {1, 0}} {
-		files := a.forcePush(t, v, tt.seq)
+		files := a.forge(t, v.Files, tt.seq)
 		if _, r := checkFiles(t, files, nil); r.Result != resultIntact {
 			t.Fatalf("seq %d: attacker-trusted repo should check intact: %+v", tt.seq, r.Findings)
 		}

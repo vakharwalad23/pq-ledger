@@ -35,12 +35,12 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | CF product |
 | Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
-| Used in | apps/ledger-worker, go/cmd/ledger-verify (`git clone` with a read token) |
+| Used in | apps/ledger-worker, go/cmd/ledger-verify (`git clone` with a read token; `TestTamperDemo` force-push with a write token) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
 | How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees; self-check: get, log (HEAD), readFile (`checkpoints/latest`); writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token; Worker token service: get (never creates), info (remote), createToken("read", ttl), listTokens, revokeToken(id) |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`; read token create/list/revoke and get on a missing repo (`NOT_FOUND`) by `test/api.test.ts`); read token as `Authorization: Bearer` extraHeader for `git clone` proven on prod 2026-11-29 (temp repo via `wrangler artifacts repos create` / `issue-token` / `delete`; no-token and bad-token clones rejected with 401); v0.2.0 prod smoke 2026-11-29: `init` -> `entity-smoke-v020`, batch append, seal in 7 s, audit token clone + `ledger-verify` check/compare/inclusion intact, revoked token -> 403, `_admin` ledger sealed 2 entries |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`; read token create/list/revoke and get on a missing repo (`NOT_FOUND`) by `test/api.test.ts`); read token as `Authorization: Bearer` extraHeader for `git clone` proven on prod 2026-11-29 (temp repo via `wrangler artifacts repos create` / `issue-token` / `delete`; no-token and bad-token clones rejected with 401); v0.2.0 prod smoke 2026-11-29: `init` -> `entity-smoke-v020`, batch append, seal in 7 s, audit token clone + `ledger-verify` check/compare/inclusion intact, revoked token -> 403, `_admin` ledger sealed 2 entries; non-fast-forward push accepted with a repo write token (`git push --force`, `forced update`) on prod 2026-11-29 (S13 tamper demo): repo history is not append-only, only the signed checkpoints and witness copies are |
 | Added | 2026-11-28 |
 
 ### Email Service
@@ -154,9 +154,9 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | tool |
 | Version | 4.169.0 |
-| Used in | apps/ledger-worker |
+| Used in | apps/ledger-worker; go/cmd/ledger-verify `TestTamperDemo` (via `pnpm exec`) |
 | Why | dev, deploy, `wrangler types` for `Env` |
-| How used | `wrangler types --strict-vars=false` in `typecheck`; output gitignored |
+| How used | `wrangler types --strict-vars=false` in `typecheck`; output gitignored; `artifacts repos issue-token --scope write --ttl 300 --json` mints the tamper demo's attacker token (`plaintext`; no revoke command, TTL bounds it) |
 | Alternatives considered | cf CLI |
 | What breaks if changed | Artifacts local simulator needs >= 4.163.0 |
 | Status | GA |
@@ -367,3 +367,5 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | var SELF_CHECK_INTERVAL_MS | added | - -> `86400000` | daily self-check of the latest checkpoint vs repo HEAD (S11) |
 | 2026-11-29 | Email Service | new use | send_email builder | alert email on raised alerts (S11) |
 | 2026-11-29 | Artifacts | new use | binding | self-check: get, log (HEAD), readFile (`checkpoints/latest`) (S11) |
+| 2026-11-29 | wrangler | new use | 4.169.0 | `artifacts repos issue-token --scope write` for the S13 tamper demo |
+| 2026-11-29 | Artifacts | new use | git push --force | write-token force push accepted on prod (S13 tamper demo) |
