@@ -22,6 +22,13 @@ export {
   verifierKey,
 } from "./keyid.ts";
 export {
+  type KeyEntry,
+  type KeysManifest,
+  MANIFEST_VERSION,
+  activeKey,
+  isKeysManifest,
+} from "./keys-manifest.ts";
+export {
   EMPTY_FRONTIER,
   type Frontier,
   appendLeaf,
