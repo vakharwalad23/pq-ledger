@@ -1,8 +1,8 @@
 import { asGitOid } from "../core/git-objects.ts";
 import { receivePackRequest } from "../core/receive-pack.ts";
 import { MAIN_BRANCH } from "../core/repo-files.ts";
-import type { LedgerRepo, RepoHost } from "../service/provision.ts";
-import { pushReceivePack } from "./artifacts-git.ts";
+import type { LedgerRepo, RepoHost } from "../service/repo.ts";
+import { artifactsTreeReader, pushReceivePack } from "./artifacts-git.ts";
 
 const WRITE_TOKEN_TTL_S = 300;
 
@@ -52,6 +52,7 @@ function ledgerRepo(repo: ArtifactsRepo, remote: string): LedgerRepo {
         parents: commit.parents.map(asGitOid),
       };
     },
+    readTree: artifactsTreeReader(repo),
     readFile: async (commit, path) => {
       const blob = await repo.readFile({ ref: commit, path });
       return blob === null ? null : blob.text();

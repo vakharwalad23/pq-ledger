@@ -1,11 +1,13 @@
 import { LedgerError } from "./errors.ts";
 import {
   FILE_MODE,
+  type GitIdentity,
   type GitObject,
   type GitOid,
   type GitTreeEntry,
   TREE_MODE,
   blobObject,
+  commitObject,
   treeObject,
 } from "./git-objects.ts";
 
@@ -26,7 +28,25 @@ export interface TreeUpdate {
   readonly objects: readonly GitObject[];
 }
 
+export interface CommitSpec {
+  readonly base: BaseTrees;
+  readonly files: readonly GitFile[];
+  readonly parents: readonly GitOid[];
+  readonly author: GitIdentity;
+  // unix ms; git stores whole seconds
+  readonly at: number;
+  readonly message: string;
+}
+
+export interface BuiltCommit {
+  readonly commit: GitOid;
+  readonly tree: GitOid;
+  // new blobs, rewritten trees and the commit: everything the pack must carry
+  readonly objects: readonly GitObject[];
+}
+
 const ROOT = "";
+const MS_PER_S = 1000;
 
 // reads only the directories on the written paths, so cost tracks path depth, not repo size
 export async function loadBaseTrees(
@@ -80,6 +100,18 @@ export function applyFiles(
   }
   const root = buildTree(ROOT);
   return { root: root.oid, objects: [...objects.values()] };
+}
+
+export function buildCommit(spec: CommitSpec): BuiltCommit {
+  const { root, objects } = applyFiles(spec.base, spec.files);
+  const commit = commitObject({
+    tree: root,
+    parents: spec.parents,
+    author: spec.author,
+    timestamp: Math.floor(spec.at / MS_PER_S),
+    message: spec.message,
+  });
+  return { commit: commit.oid, tree: root, objects: [...objects, commit] };
 }
 
 // a missing tree must fail the seal; treating it as empty would drop committed files

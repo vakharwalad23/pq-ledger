@@ -8,14 +8,8 @@ import {
 } from "@pq-ledger/crypto-ts";
 import { checkEntityId, checkWitnessEmail, repoName } from "../core/entity.ts";
 import { LedgerError } from "../core/errors.ts";
-import {
-  type GitIdentity,
-  type GitObject,
-  type GitOid,
-  commitObject,
-} from "../core/git-objects.ts";
-import { applyFiles } from "../core/git-tree.ts";
-import type { PushStatus, RefUpdate } from "../core/receive-pack.ts";
+import type { GitIdentity, GitOid } from "../core/git-objects.ts";
+import { buildCommit } from "../core/git-tree.ts";
 import {
   MAIN_REF,
   checkpointPath,
@@ -23,23 +17,7 @@ import {
 } from "../core/repo-files.ts";
 import type { SigningKeys } from "../core/signing-keys.ts";
 import { type LedgerStore, checkEntity, pinEntity } from "./ledger.ts";
-
-export interface GitHead {
-  readonly commit: GitOid;
-  readonly tree: GitOid;
-  readonly parents: readonly GitOid[];
-}
-
-export interface LedgerRepo extends Disposable {
-  head(): Promise<GitHead | null>;
-  readFile(commit: GitOid, path: string): Promise<string | null>;
-  push(update: RefUpdate, objects: readonly GitObject[]): Promise<PushStatus>;
-}
-
-export interface RepoHost {
-  // creates the repo, or opens it if it already exists
-  open(name: string, description: string): Promise<LedgerRepo>;
-}
+import type { GitHead, LedgerRepo, RepoHost } from "./repo.ts";
 
 export interface ProvisionDeps {
   readonly store: LedgerStore;
@@ -70,7 +48,6 @@ interface InitialCommit {
 }
 
 const EMPTY_ROOT = merkleRoot([]);
-const MS_PER_S = 1000;
 
 export async function provisionLedger(
   deps: ProvisionDeps,
@@ -147,18 +124,18 @@ async function pushInitialCommit(
     manifest: keys.manifest,
     checkpoint: note,
   });
-  const { root: tree, objects } = applyFiles(new Map(), files);
   const createdAt = deps.now();
-  const commit = commitObject({
-    tree,
+  const built = buildCommit({
+    base: new Map(),
+    files,
     parents: [],
     author: deps.author,
-    timestamp: Math.floor(createdAt / MS_PER_S),
+    at: createdAt,
     message: `init ${entityId} size=0 root=${toBase64(EMPTY_ROOT)}`,
   });
   const status = await repo.push(
-    { ref: MAIN_REF, oldOid: null, newOid: commit.oid },
-    [...objects, commit],
+    { ref: MAIN_REF, oldOid: null, newOid: built.commit },
+    built.objects,
   );
   if (!status.ok) {
     throw new LedgerError(
@@ -166,7 +143,7 @@ async function pushInitialCommit(
       `initial push rejected: ${status.reason}`,
     );
   }
-  return { commit: commit.oid, tree, note, createdAt };
+  return { commit: built.commit, tree: built.tree, note, createdAt };
 }
 
 // a crash between push and meta write leaves our signed root commit as HEAD; adopt only that

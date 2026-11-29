@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LedgerError } from "./errors.ts";
-import { type GitOid, asGitOid, commitObject } from "./git-objects.ts";
+import { type GitOid, asGitOid } from "./git-objects.ts";
 import {
   type GitFile,
   type TreeReader,
-  applyFiles,
+  buildCommit,
   loadBaseTrees,
 } from "./git-tree.ts";
 import { parseReportStatus, receivePackRequest } from "./receive-pack.ts";
@@ -47,22 +47,22 @@ async function seal(repo: TempRepo, head: Head | null, written: GitFile[]) {
   const base = head
     ? await loadBaseTrees(treeReader(repo), head.tree, paths)
     : new Map();
-  const { root, objects } = applyFiles(base, written);
-  const commit = commitObject({
-    tree: root,
+  const built = buildCommit({
+    base,
+    files: written,
     parents: head ? [head.commit] : [],
     author: BOT,
-    timestamp: 1_764_000_000,
+    at: 1_764_000_000_999,
     message: `seal ${paths.join(",")}`,
   });
   const request = receivePackRequest(
-    { ref: REF, oldOid: head?.commit ?? null, newOid: commit.oid },
-    [...objects, commit],
+    { ref: REF, oldOid: head?.commit ?? null, newOid: built.commit },
+    built.objects,
   );
   const report = repo.git(["receive-pack", "--stateless-rpc", "."], request);
   return {
-    head: { commit: commit.oid, tree: root },
-    sent: objects.length + 1,
+    head: { commit: built.commit, tree: built.tree },
+    sent: built.objects.length,
     status: parseReportStatus(encoder.encode(report), REF),
   };
 }
@@ -95,6 +95,11 @@ test("pushes seals that build on the previous head without a fetch", async () =>
 
   repo.git(["fsck", "--full", "--strict"]);
   assert.equal(repo.git(["rev-parse", "main"]).trim(), second.head.commit);
+  // commit time is the spec's unix ms floored to seconds
+  assert.equal(
+    repo.git(["log", "-1", "--format=%ct", "main"]).trim(),
+    "1764000000",
+  );
   assert.deepEqual(
     repo
       .git(["ls-tree", "-r", "--name-only", "main"])
