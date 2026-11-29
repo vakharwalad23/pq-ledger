@@ -1,6 +1,6 @@
 import { type Hash32, toBase64 } from "@pq-ledger/crypto-ts";
 
-export interface WitnessCheckpoint {
+interface WitnessCheckpoint {
   readonly entityId: string;
   readonly size: number;
   readonly root: Hash32;
