@@ -26,6 +26,7 @@ pnpm install
 pnpm -r typecheck        # also generates apps/ledger-worker/worker-configuration.d.ts
 pnpm -r lint
 pnpm -r test
+cd go && go vet ./... && go test -race ./...
 cd apps/ledger-worker && pnpm dev
 ```
 
