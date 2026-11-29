@@ -21,11 +21,13 @@ LedgerDO logs one event per successful RPC; failed RPCs throw and are logged onc
 | append_dup | do | info | request_id, entity_id, seq, event_id | built (single append retry) |
 | append_batch | do | info | request_id, entity_id, count, dup_count, from_seq, to_seq (new entries only; absent if all dups) | built |
 | receipt_served | do | info | request_id, entity_id, seq | built |
+| checkpoint_served | do | info | request_id, entity_id, size | built |
+| status_served | do | info | request_id, entity_id, size, pending | built |
 | proof_served | do | info | request_id, entity_id, kind (`inclusion`/`consistency`), seq + size or old_size + new_size | built |
-| seal_start | do | info | entity_id, from_seq, to_seq | (planned) |
-| seal_ok | do | info | entity_id, size, root, duration_ms | (planned) |
-| sign_fail | do | error | entity_id, size, error_code | (planned) |
-| push_ok | git | info | request_id, entity_id, commit_sha, to_seq (seal only), attempt, duration_ms | built (`init` logs it; seal alarm planned) |
+| seal_start | do | info | request_id (per alarm run), entity_id, from_seq, to_seq | built |
+| seal_ok | do | info | request_id, entity_id, from_seq, to_seq, size, root, commit_sha, duration_ms | built |
+| seal_fail | do | error | request_id, entity_id, from_seq + to_seq (once a pending seal exists), retry_in_ms, error_code (`key_mismatch`/`invalid_config` = signing, `git_push_*` = push), error | built; replaces planned `sign_fail` |
+| push_ok | git | info | request_id, entity_id, commit_sha, to_seq (seal only), attempt, duration_ms | built (`init` and seal) |
 | push_fail | git | error | request_id, entity_id, commit_sha, to_seq (seal only), attempt, error_code, error | built; one per failed attempt, final failure also thrown |
 | witness_sent | email | info | entity_id, size, email_hash | (planned) |
 | witness_fail | email | warn | entity_id, size, error | (planned) |
@@ -46,14 +48,14 @@ LedgerDO logs one event per successful RPC; failed RPCs throw and are logged onc
 | seal_latency_ms | seal_ok | p99 > threshold | (planned) |
 | push_fail_count | push_fail | > N per hour | (planned) |
 | witness_fail_count | witness_fail | any per day | (planned) |
-| sign_fail_count | sign_fail | any | (planned) |
+| seal_fail_count | seal_fail (error_code split signing vs push) | any signing code; push codes > N per hour | (planned) |
 
 ## Tracing an issue
 
 1. Start from what you have: `request_id`, `entity_id`, `event_id`, or `seq`.
 2. `request_id` or `event_id` -> `request_in`/`append`/`append_batch` -> `entity_id`, `seq`.
    Onboarding: `entity_id` -> `init` -> `repo`, initial `commit_sha`.
-3. `entity_id` + `seq` -> `seal_ok` covering seq -> `size`, `root`.
+3. `entity_id` + `seq` -> `seal_ok` with from_seq <= seq <= to_seq -> `size`, `root`, `commit_sha` (same `request_id` on its `push_ok`).
 4. `size` -> `push_ok` -> `commit_sha` -> `git show <sha>` in entity repo.
 5. `size` -> `witness_sent` -> witness inbox copy.
 6. Confirm with `ledger-verify inclusion` and `ledger-verify compare`.
@@ -62,4 +64,4 @@ LedgerDO logs one event per successful RPC; failed RPCs throw and are logged onc
 
 - Workers Logs retention: TBD; export via Logpush to long-term storage: (planned)
 - Ledger repos are the permanent audit record; logs are operational.
-- Security events (`token_*`, `key_rotated`, `push_fail`, `sign_fail`) kept for full retention period.
+- Security events (`token_*`, `key_rotated`, `push_fail`, `seal_fail`) kept for full retention period.

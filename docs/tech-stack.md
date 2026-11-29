@@ -24,7 +24,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | migration tag `v1` (`new_sqlite_classes: [LedgerDO]`) |
 | Used in | apps/ledger-worker (LedgerDO) |
 | Why | single-writer per entity, strong ordering, alarms |
-| How used | binding `LEDGER`, `idFromName(entity_id)`; `ctx.storage.sql` schema in `blockConcurrencyWhile`, append in `transactionSync`; alarms (planned) |
+| How used | binding `LEDGER`, `idFromName(entity_id)`; `ctx.storage.sql` schema in `blockConcurrencyWhile`, append in `transactionSync`; single alarm (`getAlarm`/`setAlarm`) drives the seal job, never throws |
 | Alternatives considered | D1 (no per-entity single writer) |
 | What breaks if changed | seq ordering guarantees |
 | Status | GA |
@@ -221,9 +221,9 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | 1.10.0 (miniflare 5.20261127.0-beta, same as wrangler 4.169.0) |
 | Used in | apps/ledger-worker DO tests |
 | Why | runs LedgerDO in workerd with real SQLite, `transactionSync` and RPC |
-| How used | `cloudflareTest({ wrangler: { configPath }, miniflare: { bindings: { KEY_NAME } } })` loads the full wrangler config, `KEY_NAME` overridden with the `signed-note.json` test key name; `env` from `cloudflare:workers`, `runInDurableObject` from `cloudflare:test`; types via `@cloudflare/vitest-plugin/types`; local secrets seeded through miniflare's `SecretsStoreSecret::admin_api` binding method |
+| How used | `cloudflareTest({ wrangler: { configPath }, miniflare: { bindings: { KEY_NAME } } })` loads the full wrangler config, `KEY_NAME` overridden with the `signed-note.json` test key name; `env` from `cloudflare:workers`, `runInDurableObject` from `cloudflare:test`; types via `@cloudflare/vitest-plugin/types`; local secrets seeded with `adminSecretsStore` from `cloudflare:test`; alarms run with `runDurableObjectAlarm` |
 | Alternatives considered | `@cloudflare/vitest-pool-workers` 0.23.0 (deprecated rename, bundles wrangler 4.124 / older miniflare); `node:sqlite` shim (not workerd) |
-| What breaks if changed | DO tests; wrap RPC calls in `Promise.resolve` before `expect().rejects`, or property reads on the `RpcPromise` proxy start pipelined calls whose rejections fail the run as unhandled; the secrets admin method is miniflare-internal and may be renamed |
+| What breaks if changed | DO tests; wrap RPC calls in `Promise.resolve` before `expect().rejects`, or property reads on the `RpcPromise` proxy start pipelined calls whose rejections fail the run as unhandled; an alarm set to now fires on its own in tests, so assert its effect (`vi.waitFor`), not `getAlarm` |
 | Status | GA (miniflare dependency is a beta build) |
 | Added | 2026-11-29 |
 
@@ -318,3 +318,5 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | var GIT_AUTHOR_EMAIL | added | - -> `ledger@dhruvvakharwala.dev` | ledger-bot commit author email |
 | 2026-11-29 | TypeScript | config | resolveJsonModule on (ledger-worker) | tests import shared vectors |
 | 2026-11-29 | @cloudflare/vitest-plugin | config | KEY_NAME override, local secrets seeding | DO-level `init` test |
+| 2026-11-29 | Durable Objects | new use | alarms | seal job (S06) |
+| 2026-11-29 | @cloudflare/vitest-plugin | config | `adminSecretsStore`, `runDurableObjectAlarm` | replace internal secrets method; alarm tests |

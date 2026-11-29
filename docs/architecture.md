@@ -5,11 +5,12 @@
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
 | Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: deployed at `ledger.dhruvvakharwala.dev`, all paths 404 |
-| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning (S06); seal, alarm, witness (planned) |
-| Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0 (S06); seal commits (planned) |
+| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail (planned, S07), issueAuditToken (planned, S08) |
+| Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0; one seal commit per alarm seal (S06) |
 | Repo provisioning | ledger-worker `service/provision`, `adapters/artifacts-repo`, `core/repo-files` | create-or-open repo, initial commit, adopt a crash-left initial commit | built (S06) |
 | Signing keys | ledger-worker `core/signing-keys`, `adapters/secrets-keys` | load `KEYS_JSON` + private JWKs, require signers = manifest active keys | built (S06) |
-| git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git`, `service/git-push`, `service/seal-push` | git objects, `buildCommit`, tree rewrite on written paths, pack, receive-pack push, report-status, HEAD-checked push with bounded retry, seal commit | built (S06): `init` push wired; `pushSeal` unwired until the seal alarm (planned, 6b) |
+| Seal job | ledger-worker `service/seal`, `core/seal-state`, `LedgerDO.alarm` | schedule alarm, sign + save pending seal, push, record checkpoint + head | built (S06) |
+| git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git`, `service/git-push`, `service/seal-push` | git objects, `buildCommit`, tree rewrite on written paths, pack, receive-pack push, report-status, HEAD-checked push with bounded retry, seal commit | built (S06): used by `init` and the seal alarm |
 | Email witness | Email Service | daily signed checkpoint to witness inbox | (planned) |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned) |
 | crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `Receipt` type | built |
@@ -42,10 +43,10 @@ checkpoints/latest
 
 | Table | Columns | Notes |
 |---|---|---|
-| entries | seq PK, event_id UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at, prev_size | append-only; payload NULL in `hash_only`; sealed iff seq < `meta.last_sealed_size` |
+| entries | seq PK, event_id UNIQUE, leaf_hash BLOB, payload TEXT NULL, received_at, prev_size | append-only; payload NULL in `hash_only`; sealed iff seq < max checkpoint size |
 | frontier | level PK, hash BLOB | one row per set bit of size; level = height of the perfect subtree |
-| checkpoints | size PK, root BLOB, note, commit_sha, created_at | read for `prev_size`; size 0 written by `init`; seal rows (planned) |
-| meta | key PK, value | `entity_id` pinned on first append or `init`; `repo_name`, `head_sha`, `head_tree`, `witness_email` written by `init`; `last_sealed_size`, `last_witness_*` (planned) |
+| checkpoints | size PK, root BLOB, note, commit_sha, created_at | size 0 written by `init`, one row per seal (`created_at` = sealedAt); max size = sealed size, read for `prev_size` |
+| meta | key PK, value | `entity_id` pinned on first append or `init`; `repo_name`, `witness_email` written by `init`; `head_sha`, `head_tree` by `init` and each seal; `pending_seal` (JSON: from_seq, to_seq, root, note, sealed_at) while a seal is in flight; `last_witness_*` (planned) |
 
 Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no migrations yet.
 
@@ -55,7 +56,7 @@ Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no 
 App -> SDK -> Worker (HMAC) -> LedgerDO.append -> canonical JSON -> leaf hash -> `transactionSync`: pin entity, dedupe `event_id`, seq = size, insert, frontier -> receipt (Worker and SDK legs planned)
 
 ### Seal
-Alarm -> root -> checkpoint -> sign ML-DSA-65 + Ed25519 -> JSONL (planned, 6b) -> `pushSeal`: `entries/<UTC day of sealedAt>/<from>-<to>.jsonl` + `checkpoints/<size>` + `checkpoints/latest` -> `readTree` dirs on written paths from `head_tree` -> new blobs/trees + commit (time = sealedAt) -> per attempt: HEAD = ours ? done : HEAD != `head_sha` ? reject : receive-pack push (old oid = `head_sha`) -> new head -> mark sealed (planned, 6b)
+append/appendBatch/init (repo recorded) -> alarm at now + `SEAL_INTERVAL_MS` (now if pending >= `MAX_BATCH`; earlier alarm kept) -> `alarm()` -> saved `pending_seal`? reuse : root from frontier -> checkpoint (size = tree size) -> sign ML-DSA-65 + Ed25519 -> save `pending_seal` -> JSONL from entry rows -> `pushSeal`: `entries/<UTC day of sealedAt>/<from>-<to>.jsonl` + `checkpoints/<size>` + `checkpoints/latest` -> `readTree` dirs on written paths from `head_tree` -> commit (time = sealedAt) -> per attempt: HEAD = ours ? done : HEAD != `head_sha` ? reject : receive-pack push (old oid = `head_sha`) -> `transactionSync`: checkpoint row, `head_sha`, `head_tree`, delete `pending_seal` -> reschedule for entries that arrived meanwhile; any failure -> `seal_fail`, alarm in 60 s
 
 ### Witness
 Daily alarm -> email latest checkpoint -> optional external cosign -> store cosig
@@ -110,7 +111,12 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | Ref update old oid = stored head, never force | server compare-and-swap: moved head -> `ng refs/heads/main <reason>` (prod `stale ref`, git `incorrect old value provided`); match on `ng`, never the reason; fast-forward only |
 | Missing base tree fails the seal | treating it as empty would drop committed files |
 | Commit timestamp fixed before push | commit SHA deterministic, so a retry can check whether HEAD already equals it |
-| Seal commit = f(head, note, entries, sealedAt) only; caller reuses the same seal on retry | idempotent on toSeq; 6b must persist the pending seal (note, sealedAt) before pushing so alarm retries rebuild the same SHA |
+| Seal commit = f(head, note, entries, sealedAt) only; pending seal saved in meta before the push and reused until recorded | idempotent on toSeq across alarm retries and DO restarts: same note + sealedAt rebuild the same SHA, a landed push is recognized |
+| One seal covers the whole backlog; `MAX_BATCH` only triggers an early alarm | root comes from the frontier, which only knows the current size; ceiling: a long outage seals one large commit, cap the range with stored subtree hashes if that fails |
+| No `last_sealed_size` meta; sealed size = max checkpoint size | one source of truth, nothing to drift |
+| `alarm()` never throws; failure -> `seal_fail` + fixed 60 s retry | a thrown alarm is retried a few times then dropped, leaving entries unsealed; upgrade to exponential backoff if outages run long |
+| Alarm scheduled only once a repo is recorded; `init` schedules it for entries appended earlier | append before init allowed, sealing waits for the repo |
+| JSONL line = `canonicalJson({event?, leaf_hash, received_at, seq})` | one format for both payload modes; `event` re-derives `leaf_hash`, `hash_only` still has seq + leaf |
 | HEAD read before every push attempt | equal to ours -> done (covers a landed push with a lost reply); not ours and not expected -> `git_push_rejected`, no retry, no push |
 | 3 push attempts, backoff 250 ms then 500 ms; any `ng`, HTTP or thrown error retried | short blips absorbed in-call; longer outages left to the seal alarm's retry |
 | Entries day dir from the UTC date of `sealedAt` | path independent of deployment time zone |
@@ -119,7 +125,7 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | Retries dedupe on `event_id` | same content returns the receipt first issued; different content -> `event_id_conflict` |
 | `prev_size` stored per entry | retries and `getReceipt` return the receipt as first issued |
 | First write pins `entity_id` in `meta` | a misrouted event cannot join another ledger; `ctx.id.name` only confirmed in local workerd |
-| No `sealed` column; sealed iff seq < `last_sealed_size` | entries never updated, seal writes no per-entry rows |
+| No `sealed` column; sealed iff seq < max checkpoint size | entries never updated, seal writes no per-entry rows |
 | Frontier rows keyed by level; append deletes lower levels, inserts one | ~2 row writes per append amortized, O(log n) worst case |
 | Frontier read from SQLite on every append, no in-memory copy | a rolled-back `transactionSync` cannot leave a stale cache |
 | Batch = one `transactionSync`; any bad event rolls back all | receipts all-or-nothing |
