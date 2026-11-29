@@ -19,7 +19,7 @@ paths:
 - `readonly` for data that must not mutate. Prefer `as const` for literals.
 - Discriminated unions for states and results. Exhaustive `switch` with `never` check.
 - Branded types for IDs and hashes (`EntityId`, `Seq`, `Hash32`).
-- Validate every external input with zod at the transport boundary.
+- Validate every external input at the transport boundary with hand-written guards (`core/*` check functions); no zod.
 - `Uint8Array` for bytes, never strings, until encoding at the edge.
 
 ## Async and errors
