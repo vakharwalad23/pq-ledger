@@ -50,10 +50,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | `send_email` binding |
 | Used in | apps/ledger-worker |
 | Why | witness checkpoint delivery |
-| How used | binding `EMAIL`, `env.EMAIL.send({ to, from, subject, text })` (planned) |
+| How used | binding `EMAIL`, `env.EMAIL.send({ from: WITNESS_FROM, to, subject, text })` (builder form, no raw MIME) from the LedgerDO witness job and `resendWitness`; vars `WITNESS_FROM` (must be in `allowed_sender_addresses`), `VERIFY_URL` (link in the email body), `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily run) |
 | Alternatives considered | third-party SMTP API |
 | What breaks if changed | witness delivery |
-| Status | open beta; `wrangler email sending enable <domain>`, DNS records added manually from `dns get` |
+| Status | open beta; `wrangler email sending enable <domain>`, DNS records added manually from `dns get`; local simulator (miniflare send_email worker) accepts the builder form in vitest; post-acceptance bounces are not reported to the binding; prod delivery of the ~4.4 KB ML-DSA signature line not yet checked |
 | Added | 2026-11-28 |
 
 ### Secrets Store
@@ -320,3 +320,6 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | @cloudflare/vitest-plugin | config | KEY_NAME override, local secrets seeding | DO-level `init` test |
 | 2026-11-29 | Durable Objects | new use | alarms | seal job (S06) |
 | 2026-11-29 | @cloudflare/vitest-plugin | config | `adminSecretsStore`, `runDurableObjectAlarm` | replace internal secrets method; alarm tests |
+| 2026-11-29 | var WITNESS_FROM | added | - -> `ledger@dhruvvakharwala.dev` | witness email sender |
+| 2026-11-29 | var VERIFY_URL | added | - -> `https://ledger.dhruvvakharwala.dev/verify` | verify link in witness email (route planned, S08) |
+| 2026-11-29 | Email Service | new use | send_email builder | witness job + resend (S07) |

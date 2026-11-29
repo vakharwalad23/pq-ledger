@@ -62,7 +62,7 @@ pnpm exec wrangler secrets-store secret create <STORE_ID> --name ADMIN_TOKEN --s
 2. Secrets Store (one per account): `pnpm exec wrangler secrets-store store list --remote`, or `store create ledger --remote` if none; put its ID in every `store_id`; load the 5 secrets above with `--remote`.
 3. Artifacts: namespace `ledger` is created with its first repo (no create command); check with `pnpm exec wrangler artifacts namespaces get ledger`.
 4. Email: `pnpm exec wrangler email sending enable <your-domain>`; add the records from `pnpm exec wrangler email sending dns get <your-domain>` to the zone (not added automatically).
-5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `routes` custom domain, `allowed_sender_addresses`.
+5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `routes` custom domain, `allowed_sender_addresses`, `WITNESS_FROM` (one of the allowed senders), `VERIFY_URL`, `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily witness email time).
 6. `pnpm deploy` from `apps/ledger-worker`.
 
 ## Verify a ledger

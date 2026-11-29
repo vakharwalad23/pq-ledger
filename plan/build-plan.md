@@ -14,13 +14,14 @@ Status: `todo` | `in-progress` | `done` | `blocked`
 | S04 | 4 | feat/s04-crypto-go | 3 | done | `go/crypto` (module `github.com/vakharwalad23/pq-ledger/go`): `CanonicalJSON` takes JSON text (`json.Marshal` Go values first); sizes `uint64`, checkpoint capped 2^53-1; errors are `Err*` sentinels with the TS code texts; `SignerFromJWK` takes Web Crypto JWK bytes.<br>ML-DSA-65 via circl v1.6.5 until stdlib `crypto/mldsa` is public; Go-signed notes verify in crypto-ts and vice versa; `signed-note.json` gained `jwk` test-only keys.<br>S09/S10: staticcheck via `go run ...@v0.8.2` (a go1.24-built binary cannot load the module); no CI workflow yet, Go gates are local; in Go source write the em dash as `\xe2\x80\x94`, never a raw char. |
 | S05 | 6a | feat/s05-ledger-do-append | 3 | done | Leaf = `leafHash(canonicalJson(event))`, event only; dedupe on `event_id` (other content -> `event_id_conflict`); `prev_size` stored per entry; no `sealed` column (sealed iff seq < `last_sealed_size`); first append pins `meta.entity_id`.<br>S06: append does not schedule the alarm yet (`setAlarm` needs `alarm()`); `init`, `getCheckpoint`, `status` left; schema is `CREATE TABLE IF NOT EXISTS`, no migrations (nothing deployed), `checkpoints.commit_sha` NOT NULL.<br>DO tests run in workerd via `@cloudflare/vitest-plugin`: wrap RPC calls in `Promise.resolve` before `expect().rejects`. S08: RPC errors keep `code`, DO does not log failures. S10: Go proof types not added. |
 | S06 | 5, 6b, 7 | feat/s06-seal-push-provision | 5 spike, 6a | done | Built: `init` provisions `entity-<id>` (README, keys, signed checkpoint 0 + latest; adopts a crash-left root commit); alarm seal (pending seal saved before push, one commit per backlog, `seal_fail` + 60 s retry); HEAD-checked 3-try push; `getCheckpoint`, `status`; JSONL `canonicalJson({event?, leaf_hash, received_at, seq})`.<br>Deploy: create prod `KEYS_JSON` secret first (README); new var `GIT_AUTHOR_EMAIL`; no `last_sealed_size`/`key_name` meta (sealed size = max checkpoint size).<br>S07: witness job joins the same alarm (reschedule = min of seal, witness) + `setWitnessEmail`; S08: `issueAuditToken`, worker maps RPC error codes; append before init allowed, sealing waits for the repo. |
-| S07 | 8, 9 | feat/s07-witness | 6b | todo | |
+| S07 | 8 | feat/s07-witness | 6b | in-progress | |
 | S08 | 10, 11 | feat/s08-api-tokens | 6b | todo | |
 | S09 | 12 | feat/s09-sdks | 11 | todo | |
 | S10 | 13 | feat/s10-verify-cli | 4, 7 | todo | |
 | S11 | 14 | feat/s11-observability | 11 | todo | |
 | S12 | 15 | feat/s12-tests | all | todo | |
 | S13 | 16 | feat/s13-tamper-demo | 13 | todo | |
+| S14 | 9 | feat/s14-external-witness | 6b, 13 | todo | Deferred from S07: no witness operator configured for our origin/keys; cosig files need ledger-verify support. |
 
 Milestones (dev -> main, tag):
 - `v0.1.0` after S06: append + seal + push working end to end
@@ -184,6 +185,8 @@ Invariants:
 
 ## 9. External Witness Client
 
+Deferred to S14 (optional).
+
 - C2SP tlog-witness protocol client
 - `add-checkpoint` request with consistency proof from last witnessed size
 - Store returned cosignatures alongside checkpoint (`checkpoints/<size>.cosig`)
@@ -201,7 +204,7 @@ Invariants:
 Auth:
 - App backend routes: HMAC-SHA256 over body + timestamp header (`X-Ledger-Sig`, `X-Ledger-Ts`), 5 min skew window
 - Admin routes: `ADMIN_TOKEN` bearer
-- Public routes: none
+- Public routes: `/verify`, `/.well-known/ledger-keys.json`
 
 Routes:
 - `POST /v1/entities/:id/init` (backend)
@@ -216,6 +219,7 @@ Routes:
 - `POST /v1/entities/:id/audit-token` (admin) -> `{ remote, token, expiresAt }`
 - `GET  /v1/entities/:id/status` (admin)
 - `GET  /.well-known/ledger-keys.json` (public)
+- `GET  /verify` (public) plain-text verify instructions, linked from witness emails (`VERIFY_URL`)
 
 Wiring:
 - `env.LEDGER` -> `LedgerDO` namespace, `idFromName(entity_id)`
