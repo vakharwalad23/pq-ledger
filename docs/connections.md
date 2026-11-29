@@ -28,7 +28,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | LedgerDO | Email Service | `send_email` binding `EMAIL`, builder `send({ from: WITNESS_FROM, to, subject, text })` | account; sender must be in `allowed_sender_addresses` | witness email (see Payloads) | daily job: `send()` rejection -> `witness_fail`, retried at the next daily run; `resendWitness`: thrown as `email_send_failed`; post-acceptance bounces not visible to the DO | built (S07) |
 | LedgerDO | External witness | HTTPS | witness key | checkpoint + consistency proof -> cosig | skip, log | (planned) |
 | Admin | Worker | HTTPS JSON | `Authorization: Bearer <ADMIN_TOKEN>` | audit token issue/list/revoke, status | 401 bad token; not rate limited | built (S08) |
-| ledger-verify | Artifacts | `git clone` over HTTPS (git CLI) | read token as `Authorization: Bearer <token>` via `GIT_CONFIG_*` env `http.extraHeader` (not argv, not saved in `.git/config`); token from `--token` or `LEDGER_VERIFY_TOKEN`; refused for non-https remotes | full repo -> local dir | rejected/expired token -> git 401, fails at once (askpass and credential helpers disabled) -> `git_failed`, exit 2 | built (S10); Bearer read-token clone checked on prod 2026-11-29 |
+| ledger-verify | Artifacts | `git clone` over HTTPS (git CLI) | read token as `Authorization: Bearer <token>` via `GIT_CONFIG_*` env `http.extraHeader` (not argv, not saved in `.git/config`); token from `--token` or `LEDGER_VERIFY_TOKEN`; refused for non-https remotes | full repo -> local dir | unknown token -> 401, revoked or expired -> 403 `Invalid or expired token`; both fail at once (askpass and credential helpers disabled) -> `git_failed`, exit 2 | built (S10); prod 2026-11-29: Bearer read-token clone of a worker-written repo, check / compare / inclusion intact, revoked token -> 403 |
 
 ## Bindings (apps/ledger-worker/wrangler.jsonc)
 
@@ -36,14 +36,14 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 |---|---|---|---|
 | LEDGER | Durable Object | `LedgerDO`, SQLite, migration `v1` | deployed |
 | ARTIFACTS | Artifacts | namespace `ledger` | deployed, namespace exists (0 repos) |
-| ENTITY_RATE_LIMIT | Rate Limiting | `namespace_id` `1001`, simple 100 / 10 s | added (S08), not deployed |
+| ENTITY_RATE_LIMIT | Rate Limiting | `namespace_id` `1001`, simple 100 / 10 s | deployed (v0.2.0) |
 | EMAIL | send_email | sender `ledger@dhruvvakharwala.dev` only | deployed |
 | MLDSA_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `MLDSA_PRIVATE_KEY` | deployed |
 | ED25519_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `ED25519_PRIVATE_KEY` | deployed |
-| KEYS_JSON | Secrets Store | `default_secrets_store` / `KEYS_JSON` (keygen `keys/keys.json`) | binding added (S06); prod secret not created, not deployed |
+| KEYS_JSON | Secrets Store | `default_secrets_store` / `KEYS_JSON` (keygen `keys/keys.json`) | deployed; prod secret created (v0.1.0) |
 | API_HMAC_SECRET | Secrets Store | `default_secrets_store` / `API_HMAC_SECRET` | deployed |
 | ADMIN_TOKEN | Secrets Store | `default_secrets_store` / `ADMIN_TOKEN` | deployed |
-| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR` (0-23), `WITNESS_TZ` (IANA), `WITNESS_FROM`, `VERIFY_URL`, `ADMIN_WITNESS_EMAIL`, `PAYLOAD_MODE`, `EVENT_TYPES` (comma list, empty = any), `MAX_BATCH` (also the batch route cap) | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), `WITNESS_FROM`, `VERIFY_URL` added (S07), `ADMIN_WITNESS_EMAIL` added (S08), not deployed; Worker returns 500 `invalid_config` if `ADMIN_WITNESS_EMAIL` is not an address or `MAX_BATCH` not a positive integer |
+| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR` (0-23), `WITNESS_TZ` (IANA), `WITNESS_FROM`, `VERIFY_URL`, `ADMIN_WITNESS_EMAIL`, `PAYLOAD_MODE`, `EVENT_TYPES` (comma list, empty = any), `MAX_BATCH` (also the batch route cap) | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), `WITNESS_FROM`, `VERIFY_URL` added (S07), `ADMIN_WITNESS_EMAIL` added (S08), all deployed with v0.2.0 (version `bc96d8a2`, 2026-11-29); Worker returns 500 `invalid_config` if `ADMIN_WITNESS_EMAIL` is not an address or `MAX_BATCH` not a positive integer |
 
 ## Endpoints
 
