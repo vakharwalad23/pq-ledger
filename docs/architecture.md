@@ -17,8 +17,8 @@
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned, deferred from S07 to S14) |
 | crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `dataHash` (hash_only digest), contract types `Receipt`, `InclusionProof`, `ConsistencyProof`, `InitResult` | built |
 | crypto-go | library | `go/crypto`: byte-identical Go port of crypto-ts (same vectors), ML-DSA-65 via circl, `DataHash`, contract types `Receipt`, `InclusionProofJSON`, `InitResult` | built |
-| SDKs (TS, Go) | library | app backend client: `packages/sdk-ts` (`LedgerClient`), `go/sdk` (`Client`); init, append, appendBatch, getCheckpoint (latest), getInclusionProof; HMAC signing, retries, `hash_only` | built (S09) |
-| ledger-verify | Go CLI | clone, check, compare, inclusion | (planned) |
+| SDKs (TS, Go) | library | app backend client: `packages/sdk-ts` (`LedgerClient`), `go/sdk` (`Client`); init, append, appendBatch, getCheckpoint (latest), getInclusionProof; HMAC signing, retries, `hash_only`; both reject 2xx bodies missing a required field | built (S09; Go field checks S10) |
+| ledger-verify | Go CLI `go/cmd/ledger-verify` | clone (git CLI), check, compare, payloads, inclusion over an `fs.FS` checkout; human or `--json` report; exit 0/1/2 | built (S10); external witness cosig check (planned, S14) |
 | keygen | Node CLI | ML-DSA-65 + Ed25519 keys, JWK + vkey + keys.json, rotation | built |
 
 ## Layers
@@ -37,7 +37,7 @@ keys/ledger-ed25519.pub
 keys/keys.json
 entries/YYYY/MM/DD/<fromSeq>-<toSeq>.jsonl
 checkpoints/<size>
-checkpoints/<size>.cosig
+checkpoints/<size>.cosig   (planned, S14)
 checkpoints/latest
 ```
 
@@ -66,11 +66,15 @@ append/appendBatch/init (repo recorded) -> alarm at now + `SEAL_INTERVAL_MS` (no
 External cosign + `checkpoints/<size>.cosig` (planned, S14)
 
 ### Audit
-Admin -> `POST /v1/entities/:id/audit-token` (bearer) -> `entity-<id>` get (missing -> 404) -> createToken read, ttl -> `_admin`.init + append `token_issued` (fails -> token revoked, error returned) -> `{ remote, token, token_id, expires_at }` -> auditor ledger-verify clone/check/compare (planned) -> intact or first bad seq
+Admin -> `POST /v1/entities/:id/audit-token` (bearer) -> `entity-<id>` get (missing -> 404) -> createToken read, ttl -> `_admin`.init + append `token_issued` (fails -> token revoked, error returned) -> `{ remote, token, token_id, expires_at }` -> auditor `ledger-verify clone` (Bearer read token) -> `check` -> `compare --checkpoint <witness email>` -> intact or `first_bad_seq`
 Revoke: Admin -> `DELETE .../audit-tokens/:token_id` -> revokeToken (unknown -> 404) -> `_admin` append `token_revoked`
 
+Check: keys.json (or `--keys`) -> trusted verifiers -> `.pub` = active keys -> each `checkpoints/<size>`: note verifies with an ML-DSA-65 + an Ed25519 trusted key, size = name, origin = ledger's -> `latest` = largest -> `entries/**/<from>-<to>.jsonl` sorted by range -> replay in seq order, stop at the first gap / duplicate / bad line / `event` not hashing to `leaf_hash` -> latest size = entries replayed -> one frontier pass: root at every valid checkpoint size = signed root -> findings -> intact (0) / tampered (1)
+Compare: held note (bare or inside email text) -> verify with the trusted keys (hybrid) -> same origin -> held size > replayed entries ? `held_beyond_repo` from the repo size : root of entries at held size = held root ? match : `held_mismatch` from the largest repo checkpoint the held note's keys signed whose root still matches
+Payloads (hash_only): export line `{seq, event}` -> `data` -> `{sha256: DataHash(data)}` -> leaf = repo leaf at seq
+
 ### Inclusion
-App -> inclusion proof + checkpoint -> ledger-verify inclusion
+App -> `GET /proof/inclusion?seq&size` + `GET /checkpoint?size` -> `ledger-verify inclusion --keys <keys.json>` -> note verifies (hybrid), seq/size/entity match -> RFC 9162 path to the signed root -> optional `--leaf-hash` = stored receipt
 
 ### Key generation
 keygen -> fresh out dir -> `private-*.jwk` (0600) + `keys/*.pub` + `keys/keys.json` -> operator loads both JWKs + `keys.json` into Secrets Store
@@ -183,3 +187,15 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | TS SDK signs with Web Crypto HMAC | same client runs in Node and Workers |
 | Go proof contract type named `InclusionProofJSON` | `InclusionProof` is the Go proof function |
 | Contract types (`InitResult`) live in crypto-ts `contract.ts` / `go/crypto/contract.go` | one contract module per language; SDKs and Worker share them |
+| ledger-verify requires an ML-DSA-65 and an Ed25519 signature from trusted keys on every checkpoint | a checkpoint carrying only the classical signature is a downgrade, not intact |
+| ledger-verify trusts every key ever in `keys/keys.json` by default; `--keys` pins an outside copy | rotation keeps old checkpoints valid; an attacker who appends a key fools `check` but not `compare` (held note's keys) or `check --keys` |
+| Replay stops at the first bad entry | later seqs cannot be placed in the tree; `first_bad_seq` stays exact |
+| `first_bad_seq` = lowest seq not proven intact; root mismatches reported as ranges | one root cannot name the changed leaf; the bound is the largest checkpoint signed by the held note's keys whose root the entries still match |
+| No explicit consistency proofs in `check` | every root is recomputed from one leaf sequence, so consecutive checkpoints are consistent by construction; explicit proofs would cost O(n * checkpoints) |
+| ledger-verify flags unknown files under `entries/` and `checkpoints/` | the ledger writes a fixed layout; `.cosig` stays unexpected until S14 defines it |
+| Held checkpoint found in text: checkpoint lines, blank line, em-dash lines (CRLF normalized) | witness emails can be saved as text without editing; raw MIME (`.eml` quoted-printable) not decoded |
+| `clone` shells out to the git CLI | auditors have git; go-git would add a large dependency tree for one call |
+| Clone token passed via `GIT_CONFIG_*` env, `GIT_ASKPASS` and `credential.helper` cleared | token stays out of argv and `.git/config`; IDE terminals export `GIT_ASKPASS`, which made a 401 hang instead of fail (found on prod 2026-11-29) |
+| ledger-verify checks run over `io/fs.FS` | `os.DirFS` in the CLI, `fstest.MapFS` in tests; no temp repos for tamper cases |
+| Repo format pinned by `testdata/vectors/repo.json`, built from worker `core/repo-files.ts` | ledger-verify tests read exactly what the worker writes; the TS test fails on drift (signatures compared by verification, ML-DSA signing is randomized) |
+| Go SDK checks required fields by key presence (`map[string]json.RawMessage`), after typed decode | `encoding/json` leaves missing/null fields at zero; key check matches the TS guards and still accepts added fields |

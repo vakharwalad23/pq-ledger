@@ -63,4 +63,6 @@ cd apps/ledger-worker && pnpm dev
 cd tools/keygen && pnpm keygen --name <KEY_NAME>
 cd go && go vet ./... && go test -race ./...
 cd go && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+cd go && go run ./cmd/ledger-verify check <repo-dir>
+cd apps/ledger-worker && UPDATE_VECTORS=1 node --test src/core/repo-vector.test.ts   # regenerate testdata/vectors/repo.json
 ```

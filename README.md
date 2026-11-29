@@ -117,11 +117,19 @@ receipt, err := c.Append(ctx, "user-42", sdk.Event{EventID: "order-77:v3", Type:
 
 ## Verify a ledger
 
+Build (Go >= 1.25, git on PATH): `cd go && go build -o ledger-verify ./cmd/ledger-verify`
+
 ```
-ledger-verify clone <remote> --token <read-token>
+LEDGER_VERIFY_TOKEN=<read-token> ledger-verify clone <remote>   # or --token; remote + token from POST /audit-token
 ledger-verify check <repo-dir>
-ledger-verify compare <repo-dir> --checkpoint <checkpoint.txt>
+ledger-verify compare <repo-dir> --checkpoint <witness-email.txt>
+ledger-verify payloads <repo-dir> --export <events.jsonl>       # hash_only: {"seq": n, "event": {...}} per line
+ledger-verify inclusion --seq <n> --proof <proof.json> --checkpoint <note> --keys <keys.json>
 ```
+
+- Exit codes: 0 intact, 1 tampered, 2 error; `--json` for a machine-readable report.
+- `--keys <keys.json>` (e.g. from `/.well-known/ledger-keys.json`) pins the trusted keys instead of the repo's own `keys/keys.json`.
+- Tampered output names `first_bad_seq`: the lowest entry not proven intact.
 
 ## Docs
 

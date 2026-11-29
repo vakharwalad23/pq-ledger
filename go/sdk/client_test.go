@@ -298,6 +298,52 @@ func TestUnexpectedResponses(t *testing.T) {
 	}
 }
 
+func TestMissingResponseFields(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(*Client) error{
+		"init": func(c *Client) error { _, err := c.Init(ctx, "e1", "w@example.com"); return err },
+		"append": func(c *Client) error {
+			_, err := c.Append(ctx, "e1", testEvent())
+			return err
+		},
+		"batch": func(c *Client) error {
+			_, err := c.AppendBatch(ctx, "e1", []Event{testEvent()})
+			return err
+		},
+		"proof": func(c *Client) error { _, err := c.GetInclusionProof(ctx, "e1", 0, 1); return err },
+	}
+	const receipt = `"entity_id":"e1","seq":0,"leaf_hash":"AA==","received_at":1`
+	tests := []struct {
+		call, body string
+		ok         bool
+	}{
+		{"init", `{"repo":"entity-e1","size":0}`, false},
+		{"init", `{"repo":"entity-e1","size":0,"head_sha":null}`, false},
+		{"init", `{"repo":"entity-e1","size":0,"head_sha":"a","added_later":1}`, true},
+		{"append", `{` + receipt + `}`, false},
+		{"append", `null`, false},
+		{"append", `{` + receipt + `,"prev_size":0}`, true},
+		{"batch", `{}`, false},
+		{"batch", `{"receipts":[{` + receipt + `}]}`, false},
+		{"batch", `{"receipts":[{` + receipt + `,"prev_size":0}]}`, true},
+		{"proof", `{"entity_id":"e1","seq":0,"size":1,"leaf_hash":"AA=="}`, false},
+		{"proof", `{"entity_id":"e1","seq":0,"size":1,"leaf_hash":"AA==","proof":[]}`, true},
+	}
+	for _, tt := range tests {
+		s := newStub(t, reply{status: 200, body: tt.body})
+		err := calls[tt.call](newClient(t, s, ""))
+		if tt.ok {
+			if err != nil {
+				t.Errorf("%s %s: %v", tt.call, tt.body, err)
+			}
+			continue
+		}
+		if e := apiError(t, err); e.Code != CodeUnexpectedResponse || e.RequestID == "" {
+			t.Errorf("%s %s: err %+v", tt.call, tt.body, e)
+		}
+	}
+}
+
 func TestCanceledContextStopsRetrying(t *testing.T) {
 	s := newStub(t, errReply(503, "x"), errReply(503, "x"), errReply(503, "x"))
 	ctx, cancel := context.WithCancel(context.Background())
