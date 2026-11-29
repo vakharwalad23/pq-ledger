@@ -23,7 +23,7 @@ export type TreeReader = (
 // existing tree entries keyed by directory path, "" is the root
 export type BaseTrees = ReadonlyMap<string, readonly GitTreeEntry[]>;
 
-export interface TreeUpdate {
+interface TreeUpdate {
   readonly root: GitOid;
   readonly objects: readonly GitObject[];
 }
@@ -66,10 +66,7 @@ export async function loadBaseTrees(
   return trees;
 }
 
-export function applyFiles(
-  base: BaseTrees,
-  files: readonly GitFile[],
-): TreeUpdate {
+function applyFiles(base: BaseTrees, files: readonly GitFile[]): TreeUpdate {
   const objects = new Map<GitOid, GitObject>();
   const changes = new Map<string, Map<string, GitTreeEntry>>();
   const stage = (dir: string, entry: GitTreeEntry): void => {
