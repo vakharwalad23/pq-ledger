@@ -1,0 +1,162 @@
+import { type Frontier, type Hash32, asHash32 } from "@pq-ledger/crypto-ts";
+import { LedgerError } from "../core/errors.ts";
+import type { EntryRow, LedgerStore } from "../service/ledger.ts";
+
+// no `sealed` column: seq < meta.last_sealed_size means sealed, so entries are never updated
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS entries (
+  seq INTEGER PRIMARY KEY,
+  event_id TEXT NOT NULL UNIQUE,
+  leaf_hash BLOB NOT NULL,
+  payload TEXT,
+  received_at INTEGER NOT NULL,
+  prev_size INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS frontier (
+  level INTEGER PRIMARY KEY,
+  hash BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS checkpoints (
+  size INTEGER PRIMARY KEY,
+  root BLOB NOT NULL,
+  note TEXT NOT NULL,
+  commit_sha TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+const ENTITY_ID_KEY = "entity_id";
+const ENTRY_COLUMNS =
+  "seq, event_id, leaf_hash, payload, received_at, prev_size";
+
+type EntryRecord = {
+  seq: number;
+  event_id: string;
+  leaf_hash: ArrayBuffer;
+  payload: string | null;
+  received_at: number;
+  prev_size: number;
+};
+
+export function createSchema(sql: SqlStorage): void {
+  sql.exec(SCHEMA);
+}
+
+export function sqlLedgerStore(storage: DurableObjectStorage): LedgerStore {
+  const { sql } = storage;
+  const treeSize = (): number =>
+    sql
+      .exec<{ size: number }>(
+        "SELECT coalesce(max(seq) + 1, 0) AS size FROM entries",
+      )
+      .one().size;
+  const findEntry = (
+    column: "seq" | "event_id",
+    value: string | number,
+  ): EntryRow | null => {
+    const [record] = sql
+      .exec<EntryRecord>(
+        `SELECT ${ENTRY_COLUMNS} FROM entries WHERE ${column} = ?`,
+        value,
+      )
+      .toArray();
+    return record === undefined ? null : toEntryRow(record);
+  };
+
+  return {
+    transaction: (fn) => storage.transactionSync(fn),
+    entityId: () => {
+      const [record] = sql
+        .exec<{ value: string }>(
+          "SELECT value FROM meta WHERE key = ?",
+          ENTITY_ID_KEY,
+        )
+        .toArray();
+      return record?.value ?? null;
+    },
+    setEntityId: (entityId) => {
+      sql.exec(
+        "INSERT INTO meta (key, value) VALUES (?, ?)",
+        ENTITY_ID_KEY,
+        entityId,
+      );
+    },
+    frontier: () => ({
+      size: treeSize(),
+      nodes: sql
+        .exec<{ hash: ArrayBuffer }>(
+          "SELECT hash FROM frontier ORDER BY level DESC",
+        )
+        .toArray()
+        .map(({ hash }) => toHash(hash)),
+    }),
+    appendEntry: (entry, frontier) => {
+      sql.exec(
+        `INSERT INTO entries (${ENTRY_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`,
+        entry.seq,
+        entry.eventId,
+        entry.leafHash,
+        entry.payload,
+        entry.receivedAt,
+        entry.prevSize,
+      );
+      writeFrontierTop(sql, frontier);
+    },
+    entry: (seq) => findEntry("seq", seq),
+    entryByEventId: (eventId) => findEntry("event_id", eventId),
+    leafHashes: (size) =>
+      sql
+        .exec<{ leaf_hash: ArrayBuffer }>(
+          "SELECT leaf_hash FROM entries WHERE seq < ? ORDER BY seq",
+          size,
+        )
+        .toArray()
+        .map(({ leaf_hash: hash }) => toHash(hash)),
+    latestCheckpointSize: () =>
+      sql
+        .exec<{ size: number }>(
+          "SELECT coalesce(max(size), 0) AS size FROM checkpoints",
+        )
+        .one().size,
+  };
+}
+
+// one leaf merged the levels below the new top node into it: drop those rows, write one
+function writeFrontierTop(sql: SqlStorage, frontier: Frontier): void {
+  const top = frontier.nodes.at(-1);
+  if (top === undefined) {
+    throw new LedgerError(
+      "corrupt_state",
+      "frontier has no nodes after append",
+    );
+  }
+  const level = trailingZeros(frontier.size);
+  sql.exec("DELETE FROM frontier WHERE level < ?", level);
+  sql.exec("INSERT INTO frontier (level, hash) VALUES (?, ?)", level, top);
+}
+
+// division instead of bit ops: JS bitwise operators truncate to 32 bits
+function trailingZeros(n: number): number {
+  let zeros = 0;
+  for (let m = n; m > 0 && m % 2 === 0; m /= 2) zeros += 1;
+  return zeros;
+}
+
+function toEntryRow(record: EntryRecord): EntryRow {
+  return {
+    seq: record.seq,
+    eventId: record.event_id,
+    leafHash: toHash(record.leaf_hash),
+    payload: record.payload,
+    receivedAt: record.received_at,
+    prevSize: record.prev_size,
+  };
+}
+
+function toHash(buffer: ArrayBuffer): Hash32 {
+  return asHash32(new Uint8Array(buffer));
+}
