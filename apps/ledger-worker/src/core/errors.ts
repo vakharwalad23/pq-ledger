@@ -22,3 +22,18 @@ export class LedgerError extends Error {
     this.code = code;
   }
 }
+
+// log fields for any thrown value: LedgerError, CryptoError and ArtifactsError all carry a string code
+export function describeError(error: unknown): {
+  readonly error_code: string;
+  readonly error: string;
+} {
+  const code =
+    error instanceof Error && "code" in error && typeof error.code === "string"
+      ? error.code
+      : "unknown";
+  return {
+    error_code: code,
+    error: error instanceof Error ? error.message : String(error),
+  };
+}

@@ -1,39 +1,54 @@
 import { DurableObject } from "cloudflare:workers";
-import type {
-  ConsistencyProof,
-  InclusionProof,
-  Receipt,
+import {
+  type ConsistencyProof,
+  type InclusionProof,
+  type Receipt,
+  toBase64,
 } from "@pq-ledger/crypto-ts";
 import { artifactsRepoHost } from "./adapters/artifacts-repo.ts";
 import { loadSigningKeys } from "./adapters/secrets-keys.ts";
 import { createSchema, sqlLedgerStore } from "./adapters/sql-store.ts";
-import { parsePayloadMode } from "./config.ts";
-import { LedgerError } from "./core/errors.ts";
+import { parsePayloadMode, parsePositiveInt } from "./config.ts";
+import { LedgerError, describeError } from "./core/errors.ts";
 import type { LedgerEvent } from "./core/event.ts";
 import { LEDGER_BOT_NAME } from "./core/repo-files.ts";
+import { type SealPolicy, sealAlarmAt } from "./core/seal-state.ts";
 import { emailHash, log } from "./logger.ts";
+import type { PushLog } from "./service/git-push.ts";
 import {
   type AppendOptions,
+  type LedgerStatus,
   type LedgerStore,
   appendEvents,
+  readCheckpoint,
   readConsistencyProof,
   readInclusionProof,
   readReceipt,
+  readStatus,
 } from "./service/ledger.ts";
-import type { PushLog } from "./service/git-push.ts";
 import {
   type InitResult,
   type ProvisionDeps,
   provisionLedger,
 } from "./service/provision.ts";
+import {
+  type PreparedSeal,
+  type SealDeps,
+  prepareSeal,
+  pushPreparedSeal,
+  sealableCount,
+} from "./service/seal.ts";
 
-const COMPONENT = "do";
-const GIT_COMPONENT = "git";
+const COMPONENT = "do" as const;
+const GIT_COMPONENT = "git" as const;
+// ponytail: fixed retry after a failed seal; exponential with a failure counter if outages run long
+const SEAL_RETRY_MS = 60_000;
 
 export class LedgerDO extends DurableObject<Env> {
   readonly #store: LedgerStore;
   readonly #appendOptions: AppendOptions;
-  readonly #provisionDeps: ProvisionDeps;
+  readonly #deps: ProvisionDeps & SealDeps;
+  readonly #sealPolicy: SealPolicy;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -43,7 +58,11 @@ export class LedgerDO extends DurableObject<Env> {
       payloadMode: parsePayloadMode(env.PAYLOAD_MODE),
       now,
     };
-    this.#provisionDeps = {
+    this.#sealPolicy = {
+      intervalMs: parsePositiveInt("SEAL_INTERVAL_MS", env.SEAL_INTERVAL_MS),
+      maxBatch: parsePositiveInt("MAX_BATCH", env.MAX_BATCH),
+    };
+    this.#deps = {
       store: this.#store,
       host: artifactsRepoHost(env.ARTIFACTS),
       loadKeys: () => loadSigningKeys(env),
@@ -65,7 +84,7 @@ export class LedgerDO extends DurableObject<Env> {
   ): Promise<InitResult> {
     const started = Date.now();
     const { info, outcome } = await provisionLedger(
-      this.#provisionDeps,
+      this.#deps,
       entityId,
       witnessEmail,
       gitLog(requestId, entityId),
@@ -80,10 +99,11 @@ export class LedgerDO extends DurableObject<Env> {
       email_hash: emailHash(witnessEmail),
       duration_ms: Date.now() - started,
     });
+    await this.#scheduleSeal();
     return info;
   }
 
-  append(event: LedgerEvent, requestId: string): Receipt {
+  async append(event: LedgerEvent, requestId: string): Promise<Receipt> {
     const [result] = appendEvents(this.#store, [event], this.#appendOptions);
     if (result === undefined) {
       throw new LedgerError("corrupt_state", "append returned no receipt");
@@ -96,10 +116,14 @@ export class LedgerDO extends DurableObject<Env> {
       seq: receipt.seq,
       event_id: event.event_id,
     });
+    await this.#scheduleSeal();
     return receipt;
   }
 
-  appendBatch(events: readonly LedgerEvent[], requestId: string): Receipt[] {
+  async appendBatch(
+    events: readonly LedgerEvent[],
+    requestId: string,
+  ): Promise<Receipt[]> {
     const results = appendEvents(this.#store, events, this.#appendOptions);
     const added = results.filter(({ duplicate }) => !duplicate);
     log("info", "append_batch", {
@@ -111,6 +135,7 @@ export class LedgerDO extends DurableObject<Env> {
       from_seq: added[0]?.receipt.seq,
       to_seq: added.at(-1)?.receipt.seq,
     });
+    await this.#scheduleSeal();
     return results.map(({ receipt }) => receipt);
   }
 
@@ -123,6 +148,18 @@ export class LedgerDO extends DurableObject<Env> {
       seq,
     });
     return receipt;
+  }
+
+  // null size: the latest checkpoint
+  getCheckpoint(size: number | null, requestId: string): string {
+    const checkpoint = readCheckpoint(this.#store, size);
+    log("info", "checkpoint_served", {
+      component: COMPONENT,
+      request_id: requestId,
+      entity_id: this.#store.entityId(),
+      size: checkpoint.size,
+    });
+    return checkpoint.note;
   }
 
   getInclusionProof(
@@ -158,9 +195,81 @@ export class LedgerDO extends DurableObject<Env> {
     });
     return proof;
   }
+
+  status(requestId: string): LedgerStatus {
+    const status = readStatus(this.#store);
+    log("info", "status_served", {
+      component: COMPONENT,
+      request_id: requestId,
+      entity_id: status.entity_id,
+      size: status.size,
+      pending: status.pending,
+    });
+    return status;
+  }
+
+  // never throws: a thrown alarm is retried only a few times, then dropped with entries left unsealed
+  override async alarm(): Promise<void> {
+    const requestId = crypto.randomUUID();
+    const entityId = this.#store.entityId();
+    const started = Date.now();
+    let prepared: PreparedSeal | null = null;
+    try {
+      prepared = await prepareSeal(this.#deps);
+      if (prepared !== null) {
+        const { fromSeq, toSeq, root } = prepared.seal;
+        const fields = {
+          component: COMPONENT,
+          request_id: requestId,
+          entity_id: entityId,
+          from_seq: fromSeq,
+          to_seq: toSeq,
+        };
+        log("info", "seal_start", fields);
+        const head = await pushPreparedSeal(
+          this.#deps,
+          prepared,
+          gitLog(requestId, entityId),
+        );
+        log("info", "seal_ok", {
+          ...fields,
+          size: toSeq + 1,
+          root: toBase64(root),
+          commit_sha: head.commit,
+          duration_ms: Date.now() - started,
+        });
+      }
+      await this.#scheduleSeal();
+    } catch (err) {
+      log("error", "seal_fail", {
+        component: COMPONENT,
+        request_id: requestId,
+        entity_id: entityId,
+        from_seq: prepared?.seal.fromSeq,
+        to_seq: prepared?.seal.toSeq,
+        retry_in_ms: SEAL_RETRY_MS,
+        ...describeError(err),
+      });
+      await this.ctx.storage.setAlarm(Date.now() + SEAL_RETRY_MS);
+    }
+  }
+
+  // keeps an earlier alarm: a full batch may pull the seal forward, never push it back
+  async #scheduleSeal(): Promise<void> {
+    const at = sealAlarmAt(
+      sealableCount(this.#store),
+      Date.now(),
+      this.#sealPolicy,
+    );
+    if (at === null) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || at < current) {
+      await this.ctx.storage.setAlarm(at);
+    }
+  }
 }
 
-function gitLog(requestId: string, entityId: string): PushLog {
+function gitLog(requestId: string, entityId: string | null): PushLog {
   return (level, event, fields) => {
     log(level, event, {
       component: GIT_COMPONENT,

@@ -23,7 +23,8 @@ export interface EntryRow {
   readonly prevSize: number;
 }
 
-export type MetaKey = "repo_name" | "head_sha" | "head_tree" | "witness_email";
+export type MetaKey =
+  "repo_name" | "head_sha" | "head_tree" | "witness_email" | "pending_seal";
 
 export interface CheckpointRow {
   readonly size: number;
@@ -39,12 +40,17 @@ export interface LedgerStore {
   setEntityId(entityId: string): void;
   meta(key: MetaKey): string | null;
   setMeta(key: MetaKey, value: string): void;
+  deleteMeta(key: MetaKey): void;
   insertCheckpoint(checkpoint: CheckpointRow): void;
+  // null: the latest checkpoint
+  checkpoint(size: number | null): CheckpointRow | null;
   frontier(): Frontier;
   // frontier is the stored one plus this entry's leaf
   appendEntry(entry: EntryRow, frontier: Frontier): void;
   entry(seq: number): EntryRow | null;
   entryByEventId(eventId: string): EntryRow | null;
+  // inclusive range, ordered by seq
+  entries(fromSeq: number, toSeq: number): EntryRow[];
   leafHashes(size: number): Hash32[];
   latestCheckpointSize(): number;
 }
@@ -96,6 +102,44 @@ export function appendEvents(
       return { receipt: toReceipt(entityId, entry), duplicate: false };
     });
   });
+}
+
+export interface LedgerStatus {
+  readonly entity_id: string | null;
+  readonly size: number;
+  readonly sealed_size: number;
+  readonly pending: number;
+  readonly repo: string | null;
+  readonly head_sha: string | null;
+}
+
+export function readStatus(store: LedgerStore): LedgerStatus {
+  const size = store.frontier().size;
+  const sealedSize = store.latestCheckpointSize();
+  return {
+    entity_id: store.entityId(),
+    size,
+    sealed_size: sealedSize,
+    pending: size - sealedSize,
+    repo: store.meta("repo_name"),
+    head_sha: store.meta("head_sha"),
+  };
+}
+
+export function readCheckpoint(
+  store: LedgerStore,
+  size: number | null,
+): CheckpointRow {
+  const checkpoint = store.checkpoint(size);
+  if (checkpoint === null) {
+    throw new LedgerError(
+      "not_found",
+      size === null
+        ? "ledger has no checkpoint"
+        : `no checkpoint at size ${String(size)}`,
+    );
+  }
+  return checkpoint;
 }
 
 export function readReceipt(store: LedgerStore, seq: number): Receipt {

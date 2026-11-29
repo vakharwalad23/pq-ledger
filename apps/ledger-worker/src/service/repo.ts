@@ -21,4 +21,6 @@ export interface LedgerRepo extends Disposable {
 export interface RepoHost {
   // creates the repo, or opens it if it already exists
   open(name: string, description: string): Promise<LedgerRepo>;
+  // existing repo only; never creates one
+  get(name: string): Promise<LedgerRepo>;
 }

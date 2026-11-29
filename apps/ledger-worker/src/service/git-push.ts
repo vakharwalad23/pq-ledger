@@ -1,4 +1,4 @@
-import { LedgerError } from "../core/errors.ts";
+import { LedgerError, describeError } from "../core/errors.ts";
 import type { GitOid } from "../core/git-objects.ts";
 import type { BuiltCommit } from "../core/git-tree.ts";
 import { MAIN_REF } from "../core/repo-files.ts";
@@ -52,8 +52,7 @@ export async function pushCommit(
         log("error", "push_fail", {
           commit_sha: built.commit,
           attempt,
-          error_code: errorCode(result.error),
-          error: errorMessage(result.error),
+          ...describeError(result.error),
         });
         if (attempt === PUSH_ATTEMPTS) throw asError(result.error);
         await deps.sleep(BACKOFF_BASE_MS * 2 ** (attempt - 1));
@@ -86,18 +85,6 @@ async function attemptPush(
   } catch (error) {
     return { kind: "failed", error };
   }
-}
-
-function errorCode(error: unknown): string {
-  return error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string"
-    ? error.code
-    : "unknown";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function asError(error: unknown): Error {

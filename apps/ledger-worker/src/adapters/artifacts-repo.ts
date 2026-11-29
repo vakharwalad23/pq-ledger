@@ -8,20 +8,31 @@ const WRITE_TOKEN_TTL_S = 300;
 
 export function artifactsRepoHost(artifacts: Artifacts): RepoHost {
   return {
-    open: async (name, description) => {
-      const creationToken = await createIfMissing(artifacts, name, description);
-      const repo = await artifacts.get(name);
-      try {
-        // the creation token's TTL is not ours to pick; every push mints a short-lived one
-        if (creationToken !== null) await repo.revokeToken(creationToken);
-        const { remote } = await repo.info();
-        return ledgerRepo(repo, remote);
-      } catch (err) {
-        repo[Symbol.dispose]();
-        throw err;
-      }
-    },
+    open: async (name, description) =>
+      openRepo(
+        artifacts,
+        name,
+        await createIfMissing(artifacts, name, description),
+      ),
+    get: (name) => openRepo(artifacts, name, null),
   };
+}
+
+async function openRepo(
+  artifacts: Artifacts,
+  name: string,
+  creationToken: string | null,
+): Promise<LedgerRepo> {
+  const repo = await artifacts.get(name);
+  try {
+    // the creation token's TTL is not ours to pick; every push mints a short-lived one
+    if (creationToken !== null) await repo.revokeToken(creationToken);
+    const { remote } = await repo.info();
+    return ledgerRepo(repo, remote);
+  } catch (err) {
+    repo[Symbol.dispose]();
+    throw err;
+  }
 }
 
 async function createIfMissing(

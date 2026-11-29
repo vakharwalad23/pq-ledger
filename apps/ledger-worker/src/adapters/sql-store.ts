@@ -32,6 +32,15 @@ CREATE TABLE IF NOT EXISTS meta (
 const ENTITY_ID_KEY = "entity_id" as const;
 const ENTRY_COLUMNS =
   "seq, event_id, leaf_hash, payload, received_at, prev_size";
+const CHECKPOINT_COLUMNS = "size, root, note, commit_sha, created_at";
+
+type CheckpointRecord = {
+  size: number;
+  root: ArrayBuffer;
+  note: string;
+  commit_sha: string;
+  created_at: number;
+};
 
 type EntryRecord = {
   seq: number;
@@ -92,9 +101,12 @@ export function sqlLedgerStore(storage: DurableObjectStorage): LedgerStore {
         value,
       );
     },
+    deleteMeta: (key) => {
+      sql.exec("DELETE FROM meta WHERE key = ?", key);
+    },
     insertCheckpoint: (checkpoint) => {
       sql.exec(
-        "INSERT INTO checkpoints (size, root, note, commit_sha, created_at) VALUES (?, ?, ?, ?, ?)",
+        `INSERT INTO checkpoints (${CHECKPOINT_COLUMNS}) VALUES (?, ?, ?, ?, ?)`,
         checkpoint.size,
         checkpoint.root,
         checkpoint.note,
@@ -123,7 +135,37 @@ export function sqlLedgerStore(storage: DurableObjectStorage): LedgerStore {
       );
       writeFrontierTop(sql, frontier);
     },
+    checkpoint: (size) => {
+      const [record] = (
+        size === null
+          ? sql.exec<CheckpointRecord>(
+              `SELECT ${CHECKPOINT_COLUMNS} FROM checkpoints ORDER BY size DESC LIMIT 1`,
+            )
+          : sql.exec<CheckpointRecord>(
+              `SELECT ${CHECKPOINT_COLUMNS} FROM checkpoints WHERE size = ?`,
+              size,
+            )
+      ).toArray();
+      return record === undefined
+        ? null
+        : {
+            size: record.size,
+            root: toHash(record.root),
+            note: record.note,
+            commitSha: record.commit_sha,
+            createdAt: record.created_at,
+          };
+    },
     entry: (seq) => findEntry("seq", seq),
+    entries: (fromSeq, toSeq) =>
+      sql
+        .exec<EntryRecord>(
+          `SELECT ${ENTRY_COLUMNS} FROM entries WHERE seq BETWEEN ? AND ? ORDER BY seq`,
+          fromSeq,
+          toSeq,
+        )
+        .toArray()
+        .map(toEntryRow),
     entryByEventId: (eventId) => findEntry("event_id", eventId),
     leafHashes: (size) =>
       sql
