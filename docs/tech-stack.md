@@ -79,7 +79,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | How used | `logger.ts` writes one JSON object per `console.<level>` line; fields extracted per key; Query Builder for metrics (see `docs/observability.md`) |
 | Alternatives considered | Workers Analytics Engine (extra binding + writes; logs already carry the numbers); Logpush (planned, long-term retention) |
 | What breaks if changed | no operational logs or metric queries; alerts still emailed by the DO |
-| Status | GA; set in config from S11 (unset before, prod state not checked) |
+| Status | GA; set in config from S11, deployed with version `18b9c0b3`, 2026-11-29 (dashboard setting not read back) |
 | Added | 2026-11-29 |
 
 ### Workers Rate Limiting
