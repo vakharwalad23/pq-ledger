@@ -131,6 +131,21 @@ ledger-verify inclusion --seq <n> --proof <proof.json> --checkpoint <note> --key
 - `--keys <keys.json>` (e.g. from `/.well-known/ledger-keys.json`) pins the trusted keys instead of the repo's own `keys/keys.json`.
 - Tampered output names `first_bad_seq`: the lowest entry not proven intact.
 
+## Integration and load tests
+
+Against a deployed Worker; they write real ledger entries (append-only, permanent).
+
+```
+set -a && . ./.env && set +a      # LEDGER_API_URL, LEDGER_API_HMAC_SECRET, LEDGER_ADMIN_TOKEN
+cd go && LEDGER_IT_ENTITY=<entity> LEDGER_LOAD_ENTITY=<entity> LEDGER_IT_WITNESS=<email> \
+  go test -tags integration -count=1 -v -run 'TestRealRepo|TestLoad' ./cmd/ledger-verify
+```
+
+- `TestRealRepo`: init, append 3 events, wait for the seal, issue (and revoke) a 600 s audit token, `ledger-verify` clone + check + compare + inclusion.
+- `TestLoad`: batches of 1, 100, 500 events; logs events/s, p50 request latency, append-to-checkpoint time. Use a dedicated entity.
+- Any env var unset -> skipped. `TestRealRepo` needs an https remote, so not `pnpm dev` (clone refuses http).
+- Re-init with the entity's current witness address, or its witness history restarts.
+
 ## Docs
 
 - `docs/architecture.md`
