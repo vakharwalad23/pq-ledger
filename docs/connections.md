@@ -4,9 +4,10 @@
 
 ```
 App backend --HTTPS/HMAC--> Ledger Worker --RPC--> LedgerDO --git push--> Artifacts repo
-                                                     |                         ^
-                                                     +--Email Service--> Witness inbox
-                                                     +--HTTPS--> External witness
+Admin ----HTTPS/bearer----> Ledger Worker --RPC--> LedgerDO _admin (token trail)
+                            Ledger Worker --binding: read tokens--------> Artifacts repo
+                                                   LedgerDO --Email Service--> Witness inbox
+                                                   LedgerDO --HTTPS--> External witness
 Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 ```
 
@@ -14,15 +15,19 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 
 | From | To | Transport | Auth | Data | Failure behavior | Status |
 |---|---|---|---|---|---|---|
-| SDK | Worker | HTTPS JSON | HMAC `X-Ledger-Sig` + `X-Ledger-Ts` | event envelope -> receipt | retry with `event_id` idempotency | (planned) |
-| Worker | LedgerDO | DO RPC, `idFromName(entity_id)` | internal | event(s) or read args + request_id -> receipt(s) / proof | thrown error keeps `code` across RPC; worker maps to HTTP (planned) | DO side built (S05); worker calls (planned) |
+| SDK | Worker | HTTPS JSON | HMAC `X-Ledger-Sig` + `X-Ledger-Ts` (see HTTP API) | event envelope -> receipt | 4xx no retry except 429; 429 and 5xx retried with the same `event_id` | Worker side built (S08); SDK (planned) |
+| Worker | LedgerDO | DO RPC, `getByName(entity_id)` | internal | event(s) or read args + request_id -> receipt(s) / proof | thrown error keeps `code` across RPC; Worker maps `code` to HTTP status (see Error map) | built (S08) |
+| Worker | LedgerDO `_admin` | DO RPC `init(_admin, ADMIN_WITNESS_EMAIL)` + `append` | internal | `token_issued` / `token_revoked` entry (see Payloads) | `token_issued` record failure -> token revoked, error to caller; `token_revoked` record failure -> error, token stays revoked | built (S08) |
+| Worker | Artifacts binding | binding | account | token service: get (never creates; missing -> `NOT_FOUND` 404), info (remote), createToken("read", ttl), listTokens, revokeToken(id) | `ArtifactsError` codes mapped (`NOT_FOUND` 404, `INVALID_TTL` 400, `UPSTREAM_UNAVAILABLE` 502, else 500) | built (S08) |
+| Worker | Secrets Store | binding | account | `API_HMAC_SECRET`, `ADMIN_TOKEN` per authenticated request; `KEYS_JSON` per keys request | missing secret throws -> 500; empty -> `invalid_config` 500 (fail closed) | built (S08) |
+| Worker | Rate Limiting | binding `ENTITY_RATE_LIMIT` | account | `limit({ key: entity_id })` per backend request after auth | `success: false` -> 429 `rate_limited` | built (S08) |
 | LedgerDO | Artifacts | git smart HTTP `POST <remote>/git-receive-pack`, `report-status`, no side-band | `Authorization: Bearer <write token>`, 300s TTL | ref update `<head or 0*40> <new> refs/heads/main` + pack of new objects | HEAD re-read before each attempt: ours -> done, foreign -> `git_push_rejected` (no retry); non-2xx -> `git_push_http`, `ng` (reason text varies by server) -> `git_push_rejected`, thrown errors: retried, 3 attempts, 250/500 ms backoff, then last error thrown; same seal input -> same commit SHA | built (S06): `init` push and alarm seal push |
 | LedgerDO | Artifacts binding | binding | account | `init`: create (`ALREADY_EXISTS` -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (`checkpoints/0`), createToken write 300s; seal: get (never creates), info, log, `readTree` for base trees, createToken write 300s | `ArtifactsError` codes pass through; missing tree -> `LedgerError` `missing_git_tree` | built (S06) |
 | LedgerDO | Secrets Store | binding | account | `KEYS_JSON` (keys.json), ML-DSA / Ed25519 private JWK | bad JSON / shape -> `invalid_config`; signer not active in keys.json -> `key_mismatch`; `init` fails / seal logs `seal_fail` and retries in 60 s; nothing pushed | built (S06): read per `init` that signs or verifies and per new seal (not on retries of a saved pending seal) |
 | keygen | Secrets Store | `wrangler secrets-store secret create` (manual, interactive) | wrangler login | private JWK files | operator retries | built |
 | LedgerDO | Email Service | `send_email` binding `EMAIL`, builder `send({ from: WITNESS_FROM, to, subject, text })` | account; sender must be in `allowed_sender_addresses` | witness email (see Payloads) | daily job: `send()` rejection -> `witness_fail`, retried at the next daily run; `resendWitness`: thrown as `email_send_failed`; post-acceptance bounces not visible to the DO | built (S07) |
 | LedgerDO | External witness | HTTPS | witness key | checkpoint + consistency proof -> cosig | skip, log | (planned) |
-| Admin | Worker | HTTPS | `ADMIN_TOKEN` bearer | audit token request | 401/403 | (planned) |
+| Admin | Worker | HTTPS JSON | `Authorization: Bearer <ADMIN_TOKEN>` | audit token issue/list/revoke, status | 401 bad token; not rate limited | built (S08) |
 | ledger-verify | Artifacts | git clone HTTPS | read token as `Authorization: Bearer` (`git -c http.extraHeader=...`) or Basic `x:<token>` | full repo | exit 2 | (planned) |
 
 ## Bindings (apps/ledger-worker/wrangler.jsonc)
@@ -31,13 +36,14 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 |---|---|---|---|
 | LEDGER | Durable Object | `LedgerDO`, SQLite, migration `v1` | deployed |
 | ARTIFACTS | Artifacts | namespace `ledger` | deployed, namespace exists (0 repos) |
+| ENTITY_RATE_LIMIT | Rate Limiting | `namespace_id` `1001`, simple 100 / 10 s | added (S08), not deployed |
 | EMAIL | send_email | sender `ledger@dhruvvakharwala.dev` only | deployed |
 | MLDSA_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `MLDSA_PRIVATE_KEY` | deployed |
 | ED25519_PRIVATE_KEY | Secrets Store | `default_secrets_store` / `ED25519_PRIVATE_KEY` | deployed |
 | KEYS_JSON | Secrets Store | `default_secrets_store` / `KEYS_JSON` (keygen `keys/keys.json`) | binding added (S06); prod secret not created, not deployed |
 | API_HMAC_SECRET | Secrets Store | `default_secrets_store` / `API_HMAC_SECRET` | deployed |
 | ADMIN_TOKEN | Secrets Store | `default_secrets_store` / `ADMIN_TOKEN` | deployed |
-| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR` (0-23), `WITNESS_TZ` (IANA), `WITNESS_FROM`, `VERIFY_URL`, `PAYLOAD_MODE`, `EVENT_TYPES` | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), `WITNESS_FROM`, `VERIFY_URL` added (S07), not deployed |
+| vars | env vars | `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `SEAL_INTERVAL_MS`, `MAX_BATCH`, `WITNESS_EMAIL_HOUR` (0-23), `WITNESS_TZ` (IANA), `WITNESS_FROM`, `VERIFY_URL`, `ADMIN_WITNESS_EMAIL`, `PAYLOAD_MODE`, `EVENT_TYPES` (comma list, empty = any), `MAX_BATCH` (also the batch route cap) | deployed, domain `dhruvvakharwala.dev`; `GIT_AUTHOR_EMAIL` added (S06), `WITNESS_FROM`, `VERIFY_URL` added (S07), `ADMIN_WITNESS_EMAIL` added (S08), not deployed; Worker returns 500 `invalid_config` if `ADMIN_WITNESS_EMAIL` is not an address or `MAX_BATCH` not a positive integer |
 
 ## Endpoints
 
@@ -48,23 +54,49 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 
 ## HTTP API (v1)
 
-Every path currently returns `404 {"error":"not_found"}` until routes are built.
+Router: `apps/ledger-worker/src/http/router.ts`.
+
+- Backend auth: `X-Ledger-Ts` = unix seconds (<= 12 digits), within 300 s of server time either way; `X-Ledger-Sig` = lowercase hex `HMAC-SHA256(API_HMAC_SECRET, ts + "\n" + METHOD + "\n" + path + query + "\n" + body bytes)`; path + query exactly as sent (e.g. `/v1/entities/e1/checkpoint?size=4`), empty body for GET
+- Admin auth: `Authorization: Bearer <ADMIN_TOKEN>`
+- Order: route (404/405 + `Allow`) -> entity_id charset (400) -> backend + `_admin` (400 `invalid_entity_id`) -> body <= 1 MiB (413) -> auth (401) -> rate limit, backend only (429) -> handler
+- Every response: `X-Request-Id` (request header echoed if `[A-Za-z0-9._:-]{1,128}`, else a new UUID); `Cache-Control: no-store` except public routes (`public, max-age=300`)
+- Error body: `{ error: <code>, message, request_id }`; 5xx omit `message`
+- JSON bodies: empty body reads as `{}`; not JSON -> 400 `invalid_request`
+- Query/path integers: decimal, no leading zeros, safe integer, else 400 `invalid_request`
 
 | Method | Path | Auth | Request | Response | Status |
 |---|---|---|---|---|---|
-| POST | /v1/entities/:id/init | HMAC | `{ witness_email }` | `{ repo, size }` | (planned) |
-| POST | /v1/entities/:id/events | HMAC | envelope | receipt | (planned) |
-| POST | /v1/entities/:id/events:batch | HMAC | envelope[] | receipt[] | (planned) |
-| GET | /v1/entities/:id/receipts/:seq | HMAC | - | receipt | (planned) |
-| GET | /v1/entities/:id/checkpoint | HMAC | `?size` | signed note | (planned) |
-| GET | /v1/entities/:id/proof/inclusion | HMAC | `?seq&size` | proof | (planned) |
-| GET | /v1/entities/:id/proof/consistency | HMAC | `?old&new` | proof | (planned) |
-| PUT | /v1/entities/:id/witness | HMAC | `{ email }` | ok | (planned) |
-| POST | /v1/entities/:id/witness:resend | HMAC | - | ok | (planned) |
-| POST | /v1/entities/:id/audit-token | admin | `{ ttl }` | `{ remote, token, expiresAt }` | (planned) |
-| GET | /v1/entities/:id/status | admin | - | status | (planned) |
-| GET | /.well-known/ledger-keys.json | public | - | keys | (planned) |
-| GET | /verify | public | - | plain-text verify instructions (`VERIFY_URL`, linked from witness emails) | (planned, S08) |
+| POST | /v1/entities/:id/init | HMAC | `{ witness_email }` | 200 `InitResult` | built |
+| POST | /v1/entities/:id/events | HMAC | envelope | 200 receipt (same receipt on `event_id` retry) | built |
+| POST | /v1/entities/:id/events:batch | HMAC | `{ events: envelope[] }`, 1..`MAX_BATCH` | 200 `{ receipts }` (input order) | built |
+| GET | /v1/entities/:id/receipts/:seq | HMAC | - | 200 receipt | built |
+| GET | /v1/entities/:id/checkpoint | HMAC | `?size` (default latest) | 200 signed note, `text/plain` | built |
+| GET | /v1/entities/:id/proof/inclusion | HMAC | `?seq&size` | 200 `InclusionProof` | built |
+| GET | /v1/entities/:id/proof/consistency | HMAC | `?old&new` | 200 `ConsistencyProof` | built |
+| PUT | /v1/entities/:id/witness | HMAC | `{ email }` | 204 | built |
+| POST | /v1/entities/:id/witness:resend | HMAC | - | 200 `{ size }` | built |
+| POST | /v1/entities/:id/audit-token | admin | `{ ttl? }` seconds, 1..604800, default 86400 | 200 `AuditToken` | built |
+| GET | /v1/entities/:id/audit-tokens | admin | - | 200 `{ tokens: AuditTokenInfo[] }` (read tokens only) | built |
+| DELETE | /v1/entities/:id/audit-tokens/:token_id | admin | - | 204; unknown token 404 | built |
+| GET | /v1/entities/:id/status | admin | - | 200 `LedgerStatus` | built |
+| GET | /.well-known/ledger-keys.json | public | - | 200 `KEYS_JSON` manifest (checked with `isKeysManifest`, else 500) | built |
+| GET | /verify | public | - | 200 plain-text verify instructions (`VERIFY_URL`, linked from witness emails) | built |
+
+Admin routes accept `_admin` (status, audit tokens for the admin repo).
+
+## Error map (`http/errors.ts`)
+
+| Status | Codes |
+|---|---|
+| 400 | `invalid_request`, `invalid_event`, `invalid_entity_id`, `invalid_email`, `invalid_range`, `INVALID_TTL` |
+| 401 | `unauthorized` |
+| 404 | `not_found`, `NOT_FOUND` |
+| 405 | `method_not_allowed` |
+| 409 | `entity_mismatch`, `event_id_conflict` |
+| 413 | `payload_too_large` |
+| 429 | `rate_limited` |
+| 502 | `email_send_failed`, `git_push_http`, `git_push_rejected`, `UPSTREAM_UNAVAILABLE` |
+| 500 | anything else (`invalid_config`, `key_mismatch`, `corrupt_state`, unknown) |
 
 ## LedgerDO RPC
 
@@ -81,7 +113,6 @@ Every method takes `requestId` last (logged as `request_id`). `init`, `append`, 
 | getConsistencyProof | oldSize, newSize, requestId | `ConsistencyProof` | `not_found` (empty ledger), `invalid_range` (old > new or new > tree size) | built |
 | setWitnessEmail | email, requestId | void | `invalid_email`, `not_found` (before `init`) | built; new address clears `last_witness_*`, sets `witness_due_at` if unset, schedules the alarm |
 | resendWitness | requestId | `{ size }` (checkpoint emailed) | `not_found` (before `init`), `email_send_failed` | built; sends now, records `last_witness_*`, no retry |
-| issueAuditToken | ttl | token | - | (planned) |
 | status | requestId | `LedgerStatus` | - | built |
 
 - Proof sizes are any size <= tree size; signed checkpoint sizes are 0 and every seal size
@@ -89,7 +120,10 @@ Every method takes `requestId` last (logged as `request_id`). `init`, `append`, 
 
 ## Payloads
 
-- Envelope: `event_id`, `type`, `entity_id`, `ts`, `actor`, `ip`, `device`, `data` (field validation in Worker, planned)
+- Envelope (`checkEnvelope`, `core/envelope.ts`): required `event_id` (non-empty string), `type` (non-empty string, in `EVENT_TYPES` if set), `entity_id` (= path `:id`), `ts` (unix ms, safe integer >= 0); optional `actor`, `ip`, `device` (strings), `data` (any JSON); any other field -> 400 `invalid_event`
+- `AuditToken` (`service/tokens.ts`): `remote`, `token` (plaintext, only in this response), `token_id`, `expires_at` (ISO 8601)
+- `AuditTokenInfo`: `token_id`, `state` (`active`/`expired`/`revoked`), `created_at`, `expires_at`
+- Admin ledger entry (`_admin`, envelope shape): `event_id` `<type>:<token_id>`, `entity_id` `_admin`, `type` `token_issued`/`token_revoked`, `ts` unix ms, `actor` `admin`, `data` `{ entity_id, token_id }` + issued: `scope` `read`, `ttl`, `expires_at`; never the plaintext token
 - LedgerDO event input (`LedgerEvent`, `apps/ledger-worker/src/core/event.ts`): JSON object, non-empty string `event_id`, `entity_id` matching `[A-Za-z0-9._-]+`, JCS-canonicalizable (finite numbers, no lone surrogates)
 - `init` input: `entity_id` as above (`invalid_entity_id`); `witness_email` `local@domain.tld` shape, <= 254 chars (`invalid_email`)
 - `InitResult` (`apps/ledger-worker/src/service/provision.ts`): `repo` (`entity-<entity_id>`), `size` (latest checkpoint size), `head_sha` (current repo HEAD)

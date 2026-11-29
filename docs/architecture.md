@@ -4,14 +4,16 @@
 
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
-| Ledger Worker | CF Worker | auth, validation, routing, public API | scaffold: deployed at `ledger.dhruvvakharwala.dev`, all paths 404 |
-| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail, resendWitness (S07); issueAuditToken (planned, S08) |
+| Ledger Worker | CF Worker | auth, validation, routing, public API | built (S08): `http/router` (v1 routes, request id, body cap, error map, request logs), `http/auth` (HMAC, admin bearer), `core/envelope`, per-entity rate limit, `/verify`, `/.well-known/ledger-keys.json`; deployed scaffold at `ledger.dhruvvakharwala.dev` still 404s until the next deploy |
+| LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail, resendWitness (S07) |
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0; one seal commit per alarm seal (S06) |
 | Repo provisioning | ledger-worker `service/provision`, `adapters/artifacts-repo`, `core/repo-files` | create-or-open repo, initial commit, adopt a crash-left initial commit | built (S06) |
 | Signing keys | ledger-worker `core/signing-keys`, `adapters/secrets-keys` | load `KEYS_JSON` + private JWKs, require signers = manifest active keys | built (S06) |
 | Seal job | ledger-worker `service/seal`, `core/seal-state`, `LedgerDO.alarm` | schedule alarm, sign + save pending seal, push, record checkpoint + head | built (S06) |
 | git push module | ledger-worker `core/git-*`, `core/receive-pack`, `adapters/artifacts-git`, `service/git-push`, `service/seal-push` | git objects, `buildCommit`, tree rewrite on written paths, pack, receive-pack push, report-status, HEAD-checked push with bounded retry, seal commit | built (S06): used by `init` and the seal alarm |
 | Email witness | ledger-worker `service/witness`, `core/witness-email`, `core/witness-schedule`, Email Service | daily signed checkpoint to the witness inbox (only when newer than the last one sent), on-demand resend | built (S07) |
+| Token service | ledger-worker `service/tokens`, `adapters/artifacts-repo` (`artifactsRepoTokens`) | auditor read tokens: issue (default 24 h, max 7 d), list, revoke; each issue/revoke recorded in the admin ledger | built (S08) |
+| Admin ledger | LedgerDO instance `_admin` | token audit trail: `token_issued` / `token_revoked` entries, sealed to repo `entity-_admin`, witnessed at `ADMIN_WITNESS_EMAIL` | built (S08): `init` on every record, backend routes refuse the id |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned, deferred from S07 to S14) |
 | crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `Receipt` type | built |
 | crypto-go | library | `go/crypto`: byte-identical Go port of crypto-ts (same vectors), ML-DSA-65 via circl, `Receipt` type | built |
@@ -53,7 +55,7 @@ Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no 
 ## Flows
 
 ### Write
-App -> SDK -> Worker (HMAC) -> LedgerDO.append -> canonical JSON -> leaf hash -> `transactionSync`: pin entity, dedupe `event_id`, seq = size, insert, frontier -> receipt (Worker and SDK legs planned)
+App -> SDK (planned) -> Worker: request id (`X-Request-Id` or new UUID) -> route -> entity_id charset, not `_admin` -> body <= 1 MiB -> HMAC -> rate limit (per entity) -> envelope check -> LedgerDO.append -> canonical JSON -> leaf hash -> `transactionSync`: pin entity, dedupe `event_id`, seq = size, insert, frontier -> receipt -> JSON response; thrown `code` -> HTTP status
 
 ### Seal
 append/appendBatch/init (repo recorded) -> alarm at now + `SEAL_INTERVAL_MS` (now if pending >= `MAX_BATCH`; earlier alarm kept) -> `alarm()` -> saved `pending_seal`? reuse : root from frontier -> checkpoint (size = tree size) -> sign ML-DSA-65 + Ed25519 -> save `pending_seal` -> JSONL from entry rows -> `pushSeal`: `entries/<UTC day of sealedAt>/<from>-<to>.jsonl` + `checkpoints/<size>` + `checkpoints/latest` -> `readTree` dirs on written paths from `head_tree` -> commit (time = sealedAt) -> per attempt: HEAD = ours ? done : HEAD != `head_sha` ? reject : receive-pack push (old oid = `head_sha`) -> `transactionSync`: checkpoint row, `head_sha`, `head_tree`, delete `pending_seal` -> reschedule for entries that arrived meanwhile; any failure -> `seal_fail`, alarm in 60 s
@@ -64,7 +66,8 @@ append/appendBatch/init (repo recorded) -> alarm at now + `SEAL_INTERVAL_MS` (no
 External cosign + `checkpoints/<size>.cosig` (planned, S14)
 
 ### Audit
-Admin -> read token -> ledger-verify clone/check/compare -> intact or first bad seq
+Admin -> `POST /v1/entities/:id/audit-token` (bearer) -> `entity-<id>` get (missing -> 404) -> createToken read, ttl -> `_admin`.init + append `token_issued` (fails -> token revoked, error returned) -> `{ remote, token, token_id, expires_at }` -> auditor ledger-verify clone/check/compare (planned) -> intact or first bad seq
+Revoke: Admin -> `DELETE .../audit-tokens/:token_id` -> revokeToken (unknown -> 404) -> `_admin` append `token_revoked`
 
 ### Inclusion
 App -> inclusion proof + checkpoint -> ledger-verify inclusion
@@ -76,7 +79,7 @@ keygen -> fresh out dir -> `private-*.jwk` (0600) + `keys/*.pub` + `keys/keys.js
 keygen `--rotate old keys.json` -> new keypair + keys.json (old + new) + rotation.json -> Secrets Store -> pubkey to repos -> dual-signed checkpoint -> new key only
 
 ### Onboarding
-App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> recorded? update `witness_email`, return -> create-or-open `entity-<id>` -> HEAD empty: load keys, sign checkpoint 0, initial commit, push (old oid 0*40) / HEAD = our signed root commit: adopt -> `transactionSync`: meta + checkpoint 0 row + `witness_due_at` -> first witness email (checkpoint 0 or newer) at the next witness hour (Worker and SDK legs planned)
+App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> recorded? update `witness_email`, return -> create-or-open `entity-<id>` -> HEAD empty: load keys, sign checkpoint 0, initial commit, push (old oid 0*40) / HEAD = our signed root commit: adopt -> `transactionSync`: meta + checkpoint 0 row + `witness_due_at` -> first witness email (checkpoint 0 or newer) at the next witness hour (Worker leg `POST /init` built; SDK leg planned)
 
 ## Decisions
 
@@ -155,3 +158,18 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | `key_name` meta not stored | checkpoint notes name their keys; add when rotation needs it |
 | crypto-ts key types taken from global `crypto.subtle` | same source typechecks under Node types and workerd types |
 | DO tests in workerd via `@cloudflare/vitest-plugin` | real SQLite, `transactionSync`, RPC; `node:sqlite` shim would not be workerd |
+| Token service in the Worker, not a LedgerDO RPC | tokens are repo state, not ledger state; no single-writer ordering needed, no extra DO hop |
+| Token audit trail = a normal LedgerDO under reserved id `_admin` | same append, seal, git and witness path as any entity; no second DO class |
+| `_admin` `init` called before every token record, witness `ADMIN_WITNESS_EMAIL` | self-provisioning; idempotent and local once the repo exists; ceiling: one extra DO call per token action |
+| Token issued, then recorded; record failure revokes the token | no live token missing from the admin ledger |
+| Token revoked, then recorded | a failed record leaves a dead token, never a live one marked revoked |
+| HMAC over `ts\nMETHOD\npath?query\nbody`, not body + ts only | a captured GET cannot be replayed on another path or entity inside the skew window |
+| HMAC and bearer compared with `timingSafeEqual` (bearer via SHA-256 digests) | constant time; digests hide the token length |
+| Empty `API_HMAC_SECRET` / `ADMIN_TOKEN` -> `invalid_config` | an empty key would let anyone sign or match |
+| Envelope validated by hand-written guards, not zod | ~40 lines, no runtime dependency in the Worker bundle |
+| Envelope rejects unknown fields | fields can be added later without changing old events' meaning |
+| Rate limit checked after auth, backend routes only, keyed by entity_id | unauthenticated traffic cannot spend an entity's quota |
+| Request body capped at 1 MiB, batch at `MAX_BATCH` events | bounded DO transaction and memory per request |
+| 5xx bodies carry only `error` + `request_id` | internals stay in logs; the request id finds them |
+| Route and method lookups use own keys only | path segments are client input; `constructor` etc. never resolve |
+| Batch body `{ events }`, response `{ receipts }` | object bodies take new fields without breaking clients |

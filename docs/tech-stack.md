@@ -37,10 +37,10 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
 | Used in | apps/ledger-worker, go/cmd/ledger-verify (planned) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
-| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees (planned); writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token |
+| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees; writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token; Worker token service: get (never creates), info (remote), createToken("read", ttl), listTokens, revokeToken(id) |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`) |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`; read token create/list/revoke and get on a missing repo (`NOT_FOUND`) by `test/api.test.ts`) |
 | Added | 2026-11-28 |
 
 ### Email Service
@@ -63,11 +63,24 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Version | `secrets_store_secrets` bindings |
 | Used in | apps/ledger-worker |
 | Why | signing keys and HMAC secret off code and DO storage |
-| How used | one binding per secret, `await env.X.get()` at call time; `KEYS_JSON` holds keygen `keys/keys.json` next to the two private JWKs; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
+| How used | one binding per secret, `await env.X.get()` at call time (Worker: `API_HMAC_SECRET`, `ADMIN_TOKEN` per authenticated request, `KEYS_JSON` per `/.well-known/ledger-keys.json`; empty value fails closed with `invalid_config`); `KEYS_JSON` holds keygen `keys/keys.json` next to the two private JWKs; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
 | Alternatives considered | wrangler secrets |
 | What breaks if changed | signing, auth |
 | Status | open beta; 64 KB per secret, 100 secrets and 1 store per account (`default_secrets_store`); 5 bindings; prod `KEYS_JSON` secret not yet created |
 | Added | 2026-11-28 |
+
+### Workers Rate Limiting
+| Field | Value |
+|---|---|
+| Kind | CF product |
+| Version | `ratelimits` binding `ENTITY_RATE_LIMIT`, `namespace_id` `1001`, simple 100 requests / 10 s |
+| Used in | apps/ledger-worker |
+| Why | per-entity rate limit on backend routes (build plan step 11) |
+| How used | `env.ENTITY_RATE_LIMIT.limit({ key: entity_id })` after auth on backend routes; `success: false` -> 429 `rate_limited`; admin and public routes not limited |
+| Alternatives considered | counter in LedgerDO (adds a DO hop and storage write per request) |
+| What breaks if changed | 429 behavior; limits are per Cloudflare location and eventually consistent, not an exact global count |
+| Status | GA; period must be 10 or 60 s; miniflare simulates it in vitest (`test/api.test.ts` sees 429 after 100 requests) |
+| Added | 2026-11-29 |
 
 ### Compat flag: webcrypto_modern_algorithms
 | Field | Value |
@@ -281,7 +294,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Status | GA |
 | Added | 2026-11-29 |
 
-(planned: zod, Go slog)
+(planned: Go slog)
 
 ## Change log
 
@@ -323,3 +336,8 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | var WITNESS_FROM | added | - -> `ledger@dhruvvakharwala.dev` | witness email sender |
 | 2026-11-29 | var VERIFY_URL | added | - -> `https://ledger.dhruvvakharwala.dev/verify` | verify link in witness email (route planned, S08) |
 | 2026-11-29 | Email Service | new use | send_email builder | witness job + resend (S07) |
+| 2026-11-29 | Workers Rate Limiting | added | - -> `ENTITY_RATE_LIMIT` 100 / 10 s | per-entity limit on backend routes (S08) |
+| 2026-11-29 | var ADMIN_WITNESS_EMAIL | added | - -> `ledger@dhruvvakharwala.dev` | witness inbox of the `_admin` token ledger |
+| 2026-11-29 | zod | dropped (planned) | - | hand-written envelope guards in `core/envelope.ts`, no dep (S08) |
+| 2026-11-29 | Artifacts | new use | binding | Worker token service: read token create, listTokens, revokeToken |
+| 2026-11-29 | Secrets Store | new use | `API_HMAC_SECRET`, `ADMIN_TOKEN` | Worker auth (S08) |

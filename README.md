@@ -62,8 +62,27 @@ pnpm exec wrangler secrets-store secret create <STORE_ID> --name ADMIN_TOKEN --s
 2. Secrets Store (one per account): `pnpm exec wrangler secrets-store store list --remote`, or `store create ledger --remote` if none; put its ID in every `store_id`; load the 5 secrets above with `--remote`.
 3. Artifacts: namespace `ledger` is created with its first repo (no create command); check with `pnpm exec wrangler artifacts namespaces get ledger`.
 4. Email: `pnpm exec wrangler email sending enable <your-domain>`; add the records from `pnpm exec wrangler email sending dns get <your-domain>` to the zone (not added automatically).
-5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `routes` custom domain, `allowed_sender_addresses`, `WITNESS_FROM` (one of the allowed senders), `VERIFY_URL`, `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily witness email time).
+5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `routes` custom domain, `allowed_sender_addresses`, `WITNESS_FROM` (one of the allowed senders), `VERIFY_URL`, `WITNESS_EMAIL_HOUR` + `WITNESS_TZ` (daily witness email time), `ADMIN_WITNESS_EMAIL` (inbox for the `_admin` token ledger's checkpoints), `EVENT_TYPES` (optional comma list), `ratelimits` limit (default 100 requests / 10 s per entity).
 6. `pnpm deploy` from `apps/ledger-worker`.
+
+## Call the API
+
+Full route table: `docs/connections.md` (HTTP API). Backend routes are HMAC-signed over `ts\nMETHOD\npath?query\nbody`; admin routes take the `ADMIN_TOKEN` bearer.
+
+```
+base=https://ledger.dhruvvakharwala.dev
+target=/v1/entities/user-42/events          # path + query exactly as sent
+body='{"event_id":"ev-1","type":"login","entity_id":"user-42","ts":1764400000000}'
+ts=$(date +%s)
+sig=$(printf '%s\nPOST\n%s\n%s' "$ts" "$target" "$body" | openssl dgst -sha256 -hmac "$API_HMAC_SECRET" -hex | sed 's/^.* //')
+curl -sS "$base$target" -H "X-Ledger-Ts: $ts" -H "X-Ledger-Sig: $sig" --data "$body"
+
+# auditor read token (admin), default ttl 86400 s, max 604800
+curl -sS -X POST "$base/v1/entities/user-42/audit-token" -H "Authorization: Bearer $ADMIN_TOKEN" --data '{"ttl":86400}'
+```
+
+- Every issued or revoked token is recorded in the `_admin` ledger (repo `entity-_admin`); revoke with `DELETE /v1/entities/<id>/audit-tokens/<token_id>`.
+- Public: `GET /verify`, `GET /.well-known/ledger-keys.json`.
 
 ## Verify a ledger
 
