@@ -10,3 +10,11 @@ func decodeBase64(text string) ([]byte, error) {
 	}
 	return b, nil
 }
+
+func decodeBase64URL(text string) ([]byte, error) {
+	b, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil || base64.RawURLEncoding.EncodeToString(b) != text {
+		return nil, errorf(ErrInvalidEncoding, "non-canonical base64url")
+	}
+	return b, nil
+}

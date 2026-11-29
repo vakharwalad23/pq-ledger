@@ -12,6 +12,9 @@ var (
 	ErrInvalidHash       = errors.New("invalid_hash")
 	ErrInvalidRange      = errors.New("invalid_range")
 	ErrInvalidCheckpoint = errors.New("invalid_checkpoint")
+	ErrInvalidNote       = errors.New("invalid_note")
+	ErrInvalidSignature  = errors.New("invalid_signature")
+	ErrInvalidKey        = errors.New("invalid_key")
 )
 
 func errorf(kind error, format string, args ...any) error {
