@@ -4,7 +4,7 @@
 
 | Component | Runtime | Responsibility | Status |
 |---|---|---|---|
-| Ledger Worker | CF Worker | auth, validation, routing, public API | built (S08): `http/router` (v1 routes, request id, body cap, error map, request logs), `http/auth` (HMAC, admin bearer), `core/envelope`, per-entity rate limit, `/verify`, `/.well-known/ledger-keys.json`; deployed scaffold at `ledger.dhruvvakharwala.dev` still 404s until the next deploy |
+| Ledger Worker | CF Worker | auth, validation, routing, public API | built (S08): `http/router` (v1 routes, request id, body cap, error map, request logs), `http/auth` (HMAC, admin bearer), `core/envelope`, per-entity rate limit, `/verify`, `/.well-known/ledger-keys.json`; deployed v0.2.0 at `ledger.dhruvvakharwala.dev` (version `bc96d8a2`, 2026-11-29) |
 | LedgerDO | Durable Object (SQLite) | per-entity append, Merkle frontier, seal, witness | built: schema, append, appendBatch, receipts, inclusion + consistency proofs (S05), init + repo provisioning, alarm seal, getCheckpoint, status (S06); witness job, setWitnessEmail, resendWitness (S07) |
 | Artifacts repo | Cloudflare Artifacts | per-entity git history of entries + checkpoints | built: `entity-<id>` created by `init` with README, keys, signed checkpoint 0; one seal commit per alarm seal (S06) |
 | Repo provisioning | ledger-worker `service/provision`, `adapters/artifacts-repo`, `core/repo-files` | create-or-open repo, initial commit, adopt a crash-left initial commit | built (S06) |
