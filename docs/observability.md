@@ -96,6 +96,7 @@ Optional: a Cloudflare Monitor (Alerts > Monitors) on `alert_raised` for webhook
 6. Confirm with `ledger-verify inclusion` and `ledger-verify compare`.
 7. Tokens: `token_id` -> `token_issued`/`token_revoked` log (`request_id`, `entity_id`) -> `_admin` ledger entry `event_id` `token_issued:<token_id>` -> its `seal_ok` / `commit_sha` in repo `entity-_admin`.
 8. Alert email: `entity_id` + alert -> `alert_raised` -> its `request_id` (alarm run) -> `seal_fail` / `witness_fail` / `self_check_fail` with the same `request_id`.
+9. Force-pushed repo (S13 tamper demo; by design, not yet observed): `self_check_fail` faults `head_moved` + `latest_mismatch`, `remote_sha` = the foreign HEAD; a later seal -> `push_fail` `git_push_rejected`. Auditor side: `ledger-verify compare` with a witness email -> `held_mismatch`.
 
 ## Retention and audit
 

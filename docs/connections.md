@@ -28,6 +28,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 | LedgerDO | Email Service | `send_email` binding `EMAIL`, builder `send({ from: WITNESS_FROM, to, subject, text })` | account; sender must be in `allowed_sender_addresses` | witness email, alert email to `ALERT_EMAIL` (see Payloads) | daily job: `send()` rejection -> `witness_fail`, retried at the next daily run; `resendWitness`: thrown as `email_send_failed`; alert email rejection -> `alert_email_fail`, not retried (alert stays active); post-acceptance bounces not visible to the DO | built (S07; alerts S11) |
 | LedgerDO | External witness | HTTPS | witness key | checkpoint + consistency proof -> cosig | skip, log | (planned) |
 | Admin | Worker | HTTPS JSON | `Authorization: Bearer <ADMIN_TOKEN>` | audit token issue/list/revoke, status | 401 bad token; not rate limited | built (S08) |
+| Tamper demo (attacker) | Artifacts | `wrangler artifacts repos issue-token --scope write --ttl 300` + `git push --force` (git CLI) | wrangler login (account access); write token as Bearer extraHeader via `GIT_CONFIG_*` env (same as clone) | forged tree, rewritten history from one seal | accepted (`forced update`); no token revoke in wrangler, TTL bounds it | built (S13), test only (`TestTamperDemo`) |
 | ledger-verify | Artifacts | `git clone` over HTTPS (git CLI) | read token as `Authorization: Bearer <token>` via `GIT_CONFIG_*` env `http.extraHeader` (not argv, not saved in `.git/config`); token from `--token` or `LEDGER_VERIFY_TOKEN`; refused for non-https remotes | full repo -> local dir | unknown token -> 401, revoked or expired -> 403 `Invalid or expired token`; both fail at once (askpass and credential helpers disabled) -> `git_failed`, exit 2 | built (S10); prod 2026-11-29: Bearer read-token clone of a worker-written repo, check / compare / inclusion intact, revoked token -> 403 |
 
 ## Bindings (apps/ledger-worker/wrangler.jsonc)
@@ -94,9 +95,10 @@ SDK methods (`packages/sdk-ts` `LedgerClient`, `go/sdk` `Client`):
 | appendBatch(entityId, events) | POST /events:batch | `Receipt[]` |
 | getCheckpoint(entityId) | GET /checkpoint (latest) | signed note text |
 | getInclusionProof(entityId, seq, size) | GET /proof/inclusion | `InclusionProof` (Go `InclusionProofJSON`) |
+| ResendWitness(entityId), Go only | POST /witness:resend | emailed checkpoint size |
 
 - Config: base URL, `API_HMAC_SECRET`, payload mode (`full` default, `hash_only`), max attempts (3), per-attempt timeout 10 s (TS `timeoutMs`, Go `http.Client`), TS `fetch` injectable (service binding, tests)
-- SDK error codes besides Worker codes: `invalid_config` (Go `ErrInvalidConfig`), `network_error` (no response, status null/0), `unexpected_response` (non-JSON error body or wrong response shape; both SDKs reject a 2xx body missing a required field or with it null: `InitResult` repo/size/head_sha, receipt entity_id/seq/leaf_hash/received_at/prev_size (also each batch receipt), inclusion proof entity_id/seq/size/leaf_hash/proof; extra fields accepted)
+- SDK error codes besides Worker codes: `invalid_config` (Go `ErrInvalidConfig`), `network_error` (no response, status null/0), `unexpected_response` (non-JSON error body or wrong response shape; both SDKs reject a 2xx body missing a required field or with it null: `InitResult` repo/size/head_sha, receipt entity_id/seq/leaf_hash/received_at/prev_size (also each batch receipt), inclusion proof entity_id/seq/size/leaf_hash/proof, Go resend size; extra fields accepted)
 - App stores the receipt (`seq`, `leaf_hash`) next to its source record
 
 ## ledger-verify CLI (`go/cmd/ledger-verify`)

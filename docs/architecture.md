@@ -78,6 +78,10 @@ Check: keys.json (or `--keys`) -> trusted verifiers -> `.pub` = active keys -> e
 Compare: held note (bare or inside email text) -> verify with the trusted keys (hybrid) -> same origin -> held size > replayed entries ? `held_beyond_repo` from the repo size : root of entries at held size = held root ? match : `held_mismatch` from the largest repo checkpoint the held note's keys signed whose root still matches
 Payloads (hash_only): export line `{seq, event}` -> `data` -> `{sha256: DataHash(data)}` -> leaf = repo leaf at seq
 
+### Tamper demo
+`TestTamperDemo`: fresh `tamper-demo-<id>` -> 10 batches of 10, each sealed -> `witness:resend` (email = held note, size 100) -> audit token -> clone -> `compare` intact -> attacker: entry 42 gets new `data` + recomputed `leaf_hash`, checkpoints 50..100 + `latest` re-signed with an attacker hybrid key added to `keys/` -> `git reset --soft` before `seal 40-` -> one commit as the bot author -> `wrangler artifacts repos issue-token --scope write` -> `git push --force` (accepted) -> re-clone -> `check` intact (repo trusts the key it carries) -> `check --keys <well-known>`: `bad_checkpoint` 40..49 onward -> `compare --checkpoint <email>`: `held_mismatch` 40..99, first bad seq 40
+LedgerDO after a force push (by design, not observed in S13): next seal -> foreign HEAD -> `git_push_rejected`, retried every 60 s -> `seal_failing`; next self-check -> `head_moved` + `latest_mismatch` -> `self_check_failed`
+
 ### Inclusion
 App -> `GET /proof/inclusion?seq&size` + `GET /checkpoint?size` -> `ledger-verify inclusion --keys <keys.json>` -> note verifies (hybrid), seq/size/entity match -> RFC 9162 path to the signed root -> optional `--leaf-hash` = stored receipt
 
@@ -108,7 +112,11 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 
 | Decision | Reason |
 |---|---|
-| Live tests (`TestRealRepo`, `TestLoad`) behind Go build tag `integration`, run against a deployed Worker | default `go test` stays offline; real Artifacts is reachable only from a deployed Worker, and clone refuses the local simulator's http remote |
+| Live tests (`TestRealRepo`, `TestLoad`, `TestTamperDemo`) behind Go build tag `integration`, run against a deployed Worker | default `go test` stays offline; real Artifacts is reachable only from a deployed Worker, and clone refuses the local simulator's http remote |
+| Tamper demo is a live Go test, not a script or binary | reuses the SDK, `liveLedger` and the `attacker.forge` that `TestForcePush` runs on the vector; narrated with `t.Log` |
+| Tamper demo uses a fresh entity per run | after the force push the entity's HEAD is foreign, so it can never seal again |
+| Artifacts history is mutable by any account-level write token (force push accepted on prod) | integrity rests on signed checkpoints, pinned keys and witness copies, never on git history |
+| Tamper location = one seal: `first_bad_seq` is the start of the first re-signed seal, not the edited entry | one held root cannot name a leaf; the last checkpoint still signed by trusted keys bounds it, so more seals = tighter range |
 | Load measured through the public API with the Go SDK, not DO RPC in workerd | numbers include auth, rate limit, real Artifacts push; what a client actually gets |
 | SHA-256 Merkle root, not git SHA-1, is the integrity proof | git is transport + UX only |
 | Sign per checkpoint, not per entry | ML-DSA-65 sig ~3.3 KB |
