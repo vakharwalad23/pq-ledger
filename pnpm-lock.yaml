@@ -42,6 +42,12 @@ importers:
 
   packages/crypto-ts: {}
 
+  packages/sdk-ts:
+    dependencies:
+      '@pq-ledger/crypto-ts':
+        specifier: workspace:*
+        version: link:../crypto-ts
+
   tools/keygen:
     dependencies:
       '@pq-ledger/crypto-ts':
