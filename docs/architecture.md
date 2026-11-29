@@ -15,9 +15,9 @@
 | Token service | ledger-worker `service/tokens`, `adapters/artifacts-repo` (`artifactsRepoTokens`) | auditor read tokens: issue (default 24 h, max 7 d), list, revoke; each issue/revoke recorded in the admin ledger | built (S08) |
 | Admin ledger | LedgerDO instance `_admin` | token audit trail: `token_issued` / `token_revoked` entries, sealed to repo `entity-_admin`, witnessed at `ADMIN_WITNESS_EMAIL` | built (S08): `init` on every record, backend routes refuse the id |
 | External witness | C2SP tlog-witness | checkpoint cosignatures | (planned, deferred from S07 to S14) |
-| crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `Receipt` type | built |
-| crypto-go | library | `go/crypto`: byte-identical Go port of crypto-ts (same vectors), ML-DSA-65 via circl, `Receipt` type | built |
-| SDKs (TS, Go) | library | app backend client | (planned) |
+| crypto-ts | library | JCS canonical JSON, RFC 9162 Merkle tree + proofs + frontier, C2SP checkpoint + signed note (ML-DSA-65 + Ed25519), key IDs, `keys.json` manifest type + guard + active key, `dataHash` (hash_only digest), contract types `Receipt`, `InclusionProof`, `ConsistencyProof`, `InitResult` | built |
+| crypto-go | library | `go/crypto`: byte-identical Go port of crypto-ts (same vectors), ML-DSA-65 via circl, `DataHash`, contract types `Receipt`, `InclusionProofJSON`, `InitResult` | built |
+| SDKs (TS, Go) | library | app backend client: `packages/sdk-ts` (`LedgerClient`), `go/sdk` (`Client`); init, append, appendBatch, getCheckpoint (latest), getInclusionProof; HMAC signing, retries, `hash_only` | built (S09) |
 | ledger-verify | Go CLI | clone, check, compare, inclusion | (planned) |
 | keygen | Node CLI | ML-DSA-65 + Ed25519 keys, JWK + vkey + keys.json, rotation | built |
 
@@ -55,7 +55,7 @@ Schema created with `CREATE TABLE IF NOT EXISTS` in `blockConcurrencyWhile`; no 
 ## Flows
 
 ### Write
-App -> SDK (planned) -> Worker: request id (`X-Request-Id` or new UUID) -> route -> entity_id charset, not `_admin` -> body <= 1 MiB -> HMAC -> rate limit (per entity) -> envelope check -> LedgerDO.append -> canonical JSON -> leaf hash -> `transactionSync`: pin entity, dedupe `event_id`, seq = size, insert, frontier -> receipt -> JSON response; thrown `code` -> HTTP status
+App -> SDK: fill `entity_id`, `hash_only`? `data` -> `{ sha256: dataHash(data) }` -> sign `ts\nMETHOD\npath?query\nbody` (fresh ts per attempt) -> `X-Request-Id` (one per call) -> 429/5xx/network: retry same body, 3 attempts, jittered backoff -> Worker: request id (`X-Request-Id` or new UUID) -> route -> entity_id charset, not `_admin` -> body <= 1 MiB -> HMAC -> rate limit (per entity) -> envelope check -> LedgerDO.append -> canonical JSON -> leaf hash -> `transactionSync`: pin entity, dedupe `event_id`, seq = size, insert, frontier -> receipt -> JSON response; thrown `code` -> HTTP status
 
 ### Seal
 append/appendBatch/init (repo recorded) -> alarm at now + `SEAL_INTERVAL_MS` (now if pending >= `MAX_BATCH`; earlier alarm kept) -> `alarm()` -> saved `pending_seal`? reuse : root from frontier -> checkpoint (size = tree size) -> sign ML-DSA-65 + Ed25519 -> save `pending_seal` -> JSONL from entry rows -> `pushSeal`: `entries/<UTC day of sealedAt>/<from>-<to>.jsonl` + `checkpoints/<size>` + `checkpoints/latest` -> `readTree` dirs on written paths from `head_tree` -> commit (time = sealedAt) -> per attempt: HEAD = ours ? done : HEAD != `head_sha` ? reject : receive-pack push (old oid = `head_sha`) -> `transactionSync`: checkpoint row, `head_sha`, `head_tree`, delete `pending_seal` -> reschedule for entries that arrived meanwhile; any failure -> `seal_fail`, alarm in 60 s
@@ -79,7 +79,7 @@ keygen -> fresh out dir -> `private-*.jwk` (0600) + `keys/*.pub` + `keys/keys.js
 keygen `--rotate old keys.json` -> new keypair + keys.json (old + new) + rotation.json -> Secrets Store -> pubkey to repos -> dual-signed checkpoint -> new key only
 
 ### Onboarding
-App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> recorded? update `witness_email`, return -> create-or-open `entity-<id>` -> HEAD empty: load keys, sign checkpoint 0, initial commit, push (old oid 0*40) / HEAD = our signed root commit: adopt -> `transactionSync`: meta + checkpoint 0 row + `witness_due_at` -> first witness email (checkpoint 0 or newer) at the next witness hour (Worker leg `POST /init` built; SDK leg planned)
+App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> recorded? update `witness_email`, return -> create-or-open `entity-<id>` -> HEAD empty: load keys, sign checkpoint 0, initial commit, push (old oid 0*40) / HEAD = our signed root commit: adopt -> `transactionSync`: meta + checkpoint 0 row + `witness_due_at` -> first witness email (checkpoint 0 or newer) at the next witness hour (SDK `init` -> `POST /init`)
 
 ## Decisions
 
@@ -173,3 +173,13 @@ App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> reco
 | 5xx bodies carry only `error` + `request_id` | internals stay in logs; the request id finds them |
 | Route and method lookups use own keys only | path segments are client input; `constructor` etc. never resolve |
 | Batch body `{ events }`, response `{ receipts }` | object bodies take new fields without breaking clients |
+| SDK `hash_only`: `data` -> `{ "sha256": <std base64 SHA-256(UTF-8(canonicalJson(data)))> }`, other fields in clear | payload stays in the app; leaf is recomputable from the app's copy; `actor`/`ip`/`device` left out by the app if sensitive |
+| `dataHash` in crypto-ts / go/crypto with shared vectors, not in the SDKs | byte-identical rule; ledger-verify `payloads` (S10) reuses it |
+| SDK takes `event_id`, `type`, `ts` from the app, no defaults | a defaulted `ts` would turn an app retry after a crash into `event_id_conflict` |
+| SDK retries 429, 5xx, network errors; 3 attempts, full-jitter backoff from 200 ms; other 4xx never | every SDK call is idempotent on the server; jitter spreads clients hitting one rate limit |
+| SDK re-signs each attempt, same body + `X-Request-Id` | fresh ts stays in the 300 s window; server dedupes on `event_id`; one request id per call in logs |
+| SDK does not chunk batches | server batch is atomic; over `MAX_BATCH` -> 400 |
+| SDK does not log; errors carry `code`, `status`, `request_id` | library leaves logging to the app; request id finds the Worker logs |
+| TS SDK signs with Web Crypto HMAC | same client runs in Node and Workers |
+| Go proof contract type named `InclusionProofJSON` | `InclusionProof` is the Go proof function |
+| Contract types (`InitResult`) live in crypto-ts `contract.ts` / `go/crypto/contract.go` | one contract module per language; SDKs and Worker share them |
