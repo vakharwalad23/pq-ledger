@@ -25,3 +25,10 @@ func NodeHash(left, right Hash) Hash {
 func emptyRoot() Hash {
 	return sha256.Sum256(nil)
 }
+
+func hashFromBytes(b []byte) (Hash, error) {
+	if len(b) != hashSize {
+		return Hash{}, errorf(ErrInvalidHash, "hash must be %d bytes, got %d", hashSize, len(b))
+	}
+	return Hash(b), nil
+}
