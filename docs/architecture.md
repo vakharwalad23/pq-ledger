@@ -90,10 +90,26 @@ keygen `--rotate old keys.json` -> new keypair + keys.json (old + new) + rotatio
 ### Onboarding
 App -> init -> LedgerDO.init -> validate entity_id + email -> pin entity -> recorded? update `witness_email`, return -> create-or-open `entity-<id>` -> HEAD empty: load keys, sign checkpoint 0, initial commit, push (old oid 0*40) / HEAD = our signed root commit: adopt -> `transactionSync`: meta + checkpoint 0 row + `witness_due_at` -> first witness email (checkpoint 0 or newer) at the next witness hour (SDK `init` -> `POST /init`)
 
+## Capacity (measured)
+
+`TestLoad` (`go/cmd/ledger-verify/integration_test.go`), prod, 2026-11-29, one client, 10 sequential batches per size, entity `load-s12`.
+
+| Batch | Events/s | p50 request | Append to checkpoint |
+|---|---|---|---|
+| 1 | 5 | 188 ms | 7.1 s (waits `SEAL_INTERVAL_MS` 5 s) |
+| 100 | 465 | 213 ms | 7.8 s (waits `SEAL_INTERVAL_MS` 5 s) |
+| 500 (`MAX_BATCH`) | 1255 | 397 ms | 2.8 s (full batch seals at once) |
+
+- Client round trip dominates: a 500-event batch adds ~210 ms over a single append.
+- API ceiling per entity = rate limit (100 requests / 10 s) x `MAX_BATCH` = 5000 events/s.
+- Server-side seal time = `seal_ok.duration_ms` in Workers Logs.
+
 ## Decisions
 
 | Decision | Reason |
 |---|---|
+| Live tests (`TestRealRepo`, `TestLoad`) behind Go build tag `integration`, run against a deployed Worker | default `go test` stays offline; real Artifacts is reachable only from a deployed Worker, and clone refuses the local simulator's http remote |
+| Load measured through the public API with the Go SDK, not DO RPC in workerd | numbers include auth, rate limit, real Artifacts push; what a client actually gets |
 | SHA-256 Merkle root, not git SHA-1, is the integrity proof | git is transport + UX only |
 | Sign per checkpoint, not per entry | ML-DSA-65 sig ~3.3 KB |
 | Hybrid ML-DSA-65 + Ed25519 | PQ safety + classical fallback |
