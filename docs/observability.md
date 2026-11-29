@@ -7,7 +7,7 @@ See `.claude/rules/logging.md` for required fields.
 ## Event catalog
 
 CLI tools (keygen, ledger-verify) log JSON lines to stderr; `request_id` is per run (keygen UUID, ledger-verify `crypto/rand.Text`); ledger-verify writes its report to stdout and never logs the token.
-Worker and LedgerDO log one JSON object per line via `apps/ledger-worker/src/logger.ts` (console method = level).
+Worker and LedgerDO log one JSON object per line via `apps/ledger-worker/src/logger.ts` (console method = level); stored by Workers Logs (`observability.enabled` in wrangler.jsonc).
 LedgerDO logs one event per successful RPC; failed RPCs throw and are logged once by the Worker in `request_out` (`error_code`, `error`).
 Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one `auth_fail` (warn), not an error on `request_out`.
 `email_hash` = first 16 hex chars of SHA-256(address as given); `emailHash` in `logger.ts`.
@@ -26,13 +26,18 @@ Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one 
 | status_served | do | info | request_id, entity_id, size, pending | built |
 | proof_served | do | info | request_id, entity_id, kind (`inclusion`/`consistency`), seq + size or old_size + new_size | built |
 | seal_start | do | info | request_id (per alarm run), entity_id, from_seq, to_seq | built |
-| seal_ok | do | info | request_id, entity_id, from_seq, to_seq, size, root, commit_sha, duration_ms | built |
-| seal_fail | do | error | request_id, entity_id, from_seq + to_seq (once a pending seal exists), retry_in_ms, error_code (`key_mismatch`/`invalid_config` = signing, `git_push_*` = push), error | built; replaces planned `sign_fail` |
+| seal_ok | do | info | request_id, entity_id, from_seq, to_seq, size, root, commit_sha, pending (unsealed after the seal), checkpoint_count, duration_ms | built; pending + checkpoint_count S11 |
+| seal_fail | do | error | request_id, entity_id, from_seq + to_seq (once a pending seal exists), pending, retry_in_ms, error_code (`key_mismatch`/`invalid_config` = signing, `git_push_*` = push), error | built; replaces planned `sign_fail` |
 | push_ok | git | info | request_id, entity_id, commit_sha, to_seq (seal only), attempt, duration_ms | built (`init` and seal) |
 | push_fail | git | error | request_id, entity_id, commit_sha, to_seq (seal only), attempt, error_code, error | built; one per failed attempt, final failure also thrown |
 | witness_email_set | do | info | request_id, entity_id, email_hash, changed | built |
 | witness_sent | email | info | request_id (alarm run or RPC), entity_id, size, email_hash, trigger (`daily`/`resend`) | built |
 | witness_fail | email | warn | request_id (alarm run), entity_id, size, retry_at (next daily run), error_code (`email_send_failed`), error | built (daily job only; resend failures are thrown) |
+| self_check_ok | do | info | request_id (alarm run), entity_id, size, commit_sha, duration_ms | built (S11) |
+| self_check_fail | do | error | request_id (alarm run), entity_id, faults (`head_moved`/`latest_mismatch`/`bad_signature`/`root_mismatch`), size, commit_sha (recorded HEAD), remote_sha, duration_ms; a check that threw: faults `check_error` + error_code, error | built (S11) |
+| alert_raised | do | error | request_id (alarm run), entity_id, alert (`seal_failing`/`signing_failed`/`backlog`/`witness_failing`/`self_check_failed`), seal_fail_streak, backlog, faults | built (S11); once per raise, not per retry |
+| alert_cleared | do | info | request_id (alarm run), entity_id, alert | built (S11) |
+| alert_email_fail | email | warn | request_id (alarm run), entity_id, alerts, email_hash, error_code, error | built (S11); not retried, alert stays active |
 | cosign_ok | witness | info | entity_id, size, witness | (planned) |
 | cosign_fail | witness | warn | entity_id, size, witness, error | (planned) |
 | token_issued | tokens | info | request_id, entity_id, scope (`read`), token_id, ttl, actor (`admin`) | built; after the `_admin` record succeeds |
@@ -46,13 +51,39 @@ Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one 
 
 ## Metrics
 
-| Metric | Source | Alert | Status |
+Log fields, queried in Workers Logs Query Builder (filter `event`, group by `entity_id`); no Analytics Engine.
+
+| Metric | Source | Query | Status |
 |---|---|---|---|
-| unsealed_backlog | DO status | > threshold for 5 min | (planned) |
-| seal_latency_ms | seal_ok | p99 > threshold | (planned) |
-| push_fail_count | push_fail | > N per hour | (planned) |
-| witness_fail_count | witness_fail | any per day | (planned) |
-| seal_fail_count | seal_fail (error_code split signing vs push) | any signing code; push codes > N per hour | (planned) |
+| unsealed_backlog | `pending` on seal_ok / seal_fail | max(pending) | built (S11) |
+| seal_latency_ms | seal_ok `duration_ms` | p99(duration_ms) | built |
+| push_fail_count | push_fail (one per attempt) | count, by error_code | built |
+| repo_size | seal_ok `size` (entries) + `checkpoint_count` (files in flat `checkpoints/`, one per seal) | max(checkpoint_count), max(size) | built (S11); Artifacts reports no byte size |
+| witness_fail_count | witness_fail | count | built |
+| seal_fail_count | seal_fail | count, by error_code | built |
+
+## Alerts
+
+Evaluated by LedgerDO at the end of every alarm run (`core/alerts.ts`, state in meta). A raise logs `alert_raised` and emails `ALERT_EMAIL` once (all alerts raised in that run); a clear logs `alert_cleared`, no email.
+
+| Alert | Raised when | Cleared when | Status |
+|---|---|---|---|
+| seal_failing | `ALERT_SEAL_FAILS` (3) consecutive failed seal runs (retried every 60 s) | a seal run that does not fail | built (S11) |
+| signing_failed | a seal run fails before its pending seal is saved (keys, signer config, signing) | the next seal run does not fail that way | built (S11) |
+| backlog | unsealed entries > `ALERT_BACKLOG` (1000) after the run | backlog <= threshold | built (S11) |
+| witness_failing | the daily witness send failed | the next daily send succeeds | built (S11) |
+| self_check_failed | self-check found a fault | the next self-check is clean | built (S11) |
+
+Optional: a Cloudflare Monitor (Alerts > Monitors) on `alert_raised` for webhook / PagerDuty delivery; not set up.
+
+## Self-check
+
+- Every `SELF_CHECK_INTERVAL_MS` (1 day) in the alarm, after seal and witness; first alarm after deploy or `init` only schedules it; skipped while a pending seal exists
+- `head_moved`: repo HEAD != recorded `head_sha`
+- `latest_mismatch`: `checkpoints/latest` at repo HEAD != stored latest note
+- `bad_signature`: stored latest note not signed by every active key, or its size / root != the checkpoint row
+- `root_mismatch`: Merkle root of stored leaf hashes at that size != checkpoint root
+- `check_error`: the check threw (Artifacts or Secrets Store unreachable)
 
 ## Tracing an issue
 
@@ -64,9 +95,10 @@ Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one 
 5. `entity_id` + `size` -> first `witness_sent` with size >= it -> `email_hash` -> witness inbox copy (subject `Your ledger checkpoint: <size> entries`).
 6. Confirm with `ledger-verify inclusion` and `ledger-verify compare`.
 7. Tokens: `token_id` -> `token_issued`/`token_revoked` log (`request_id`, `entity_id`) -> `_admin` ledger entry `event_id` `token_issued:<token_id>` -> its `seal_ok` / `commit_sha` in repo `entity-_admin`.
+8. Alert email: `entity_id` + alert -> `alert_raised` -> its `request_id` (alarm run) -> `seal_fail` / `witness_fail` / `self_check_fail` with the same `request_id`.
 
 ## Retention and audit
 
 - Workers Logs retention: TBD; export via Logpush to long-term storage: (planned)
 - Ledger repos are the permanent audit record; logs are operational.
-- Security events (`token_*`, `key_rotated`, `push_fail`, `seal_fail`) kept for full retention period.
+- Security events (`token_*`, `key_rotated`, `push_fail`, `seal_fail`, `self_check_fail`, `alert_*`) kept for full retention period.
