@@ -3,14 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -29,6 +32,15 @@ const (
 	sealPoll       = 250 * time.Millisecond
 	sealTimeout    = 2 * time.Minute
 	testEventType  = "integration_test"
+	// 10 seals of 10: the re-signed range starts at the seal holding the forged entry
+	demoSeals     = 10
+	demoSealSize  = 10
+	demoTamperSeq = 42
+	demoIDLen     = 8
+	workerDir     = "../../../apps/ledger-worker"
+	artifactsNS   = "ledger"
+	// wrangler has no revoke for repo tokens; a short TTL bounds the attacker token
+	writeTokenTTL = "300"
 )
 
 type liveLedger struct {
@@ -36,6 +48,7 @@ type liveLedger struct {
 	apiURL     string
 	adminToken string
 	entity     string
+	repo       string
 }
 
 type auditToken struct {
@@ -53,12 +66,12 @@ func requireEnv(t *testing.T, name string) string {
 	return v
 }
 
-func openLedger(t *testing.T, entityEnv string) liveLedger {
+func openLedger(t *testing.T, entity string) liveLedger {
 	t.Helper()
 	l := liveLedger{
 		apiURL:     strings.TrimRight(requireEnv(t, "LEDGER_API_URL"), "/"),
 		adminToken: requireEnv(t, "LEDGER_ADMIN_TOKEN"),
-		entity:     requireEnv(t, entityEnv),
+		entity:     entity,
 	}
 	secret := requireEnv(t, "LEDGER_API_HMAC_SECRET")
 	witness := requireEnv(t, "LEDGER_IT_WITNESS")
@@ -67,9 +80,11 @@ func openLedger(t *testing.T, entityEnv string) liveLedger {
 		t.Fatal(err)
 	}
 	l.client = client
-	if _, err := client.Init(t.Context(), l.entity, witness); err != nil {
+	res, err := client.Init(t.Context(), l.entity, witness)
+	if err != nil {
 		t.Fatalf("init %s: %v", l.entity, err)
 	}
+	l.repo = res.Repo
 	return l
 }
 
@@ -86,14 +101,14 @@ func testEvents(runID string, from, n int) []sdk.Event {
 	return events
 }
 
-func noteSize(t *testing.T, note string) uint64 {
+func noteCheckpoint(t *testing.T, note string) crypto.Checkpoint {
 	t.Helper()
 	text, _, _ := strings.Cut(note, "\n\n")
 	c, err := crypto.ParseCheckpoint(text + "\n")
 	if err != nil {
 		t.Fatalf("parse checkpoint: %v", err)
 	}
-	return c.Size
+	return c
 }
 
 func (l liveLedger) appendBatch(t *testing.T, events []sdk.Event) crypto.Receipt {
@@ -116,7 +131,7 @@ func (l liveLedger) waitSealed(t *testing.T, size uint64) string {
 		if err != nil {
 			t.Fatalf("wait for size %d: %v", size, err)
 		}
-		if noteSize(t, note) >= size {
+		if noteCheckpoint(t, note).Size >= size {
 			return note
 		}
 		select {
@@ -172,24 +187,95 @@ func (l liveLedger) issueAuditToken(t *testing.T) auditToken {
 	return tok
 }
 
-// TestRealRepo drives a deployed Worker: append, wait for the seal push to land in Artifacts, clone and verify it.
-func TestRealRepo(t *testing.T) {
-	l := openLedger(t, "LEDGER_IT_ENTITY")
-	last := l.appendBatch(t, testEvents(rand.Text(), 0, realRepoEvents))
-	note := l.waitSealed(t, last.Seq+1)
-	tok := l.issueAuditToken(t)
-	proof, err := l.client.GetInclusionProof(t.Context(), l.entity, last.Seq, noteSize(t, note))
+// the auditor's trust anchor: the operator's published keys, not the repo's own keys.json
+func (l liveLedger) trustedKeysFile(t *testing.T) string {
+	t.Helper()
+	keys, err := l.call(t.Context(), http.MethodGet, "/.well-known/ledger-keys.json", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := l.call(t.Context(), http.MethodGet, "/.well-known/ledger-keys.json", "", "")
+	return writeFile(t, string(keys))
+}
+
+func cliWant(t *testing.T, want int, args ...string) string {
+	t.Helper()
+	code, stdout, stderr := runCLI(t, args...)
+	if code != want {
+		t.Fatalf("%s: exit %d, want %d\n%s%s", args[0], code, want, stdout, stderr)
+	}
+	return stdout
+}
+
+func gitRun(t *testing.T, dir string, env []string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// any holder of Cloudflare account access can mint a repo write token outside the Worker
+func issueWriteToken(t *testing.T, repo string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "wrangler", "artifacts", "repos", "issue-token", repo,
+		"--namespace", artifactsNS, "--scope", "write", "--ttl", writeTokenTTL, "--json")
+	cmd.Dir = workerDir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("wrangler issue-token: %v\n%s", err, stderr.String())
+	}
+	var tok struct {
+		Plaintext string `json:"plaintext"`
+	}
+	// never echo out: it holds the token
+	if err := json.Unmarshal(out, &tok); err != nil || tok.Plaintext == "" {
+		t.Fatalf("wrangler issue-token: no token in output: %v", err)
+	}
+	return tok.Plaintext
+}
+
+func readFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	fsys := os.DirFS(dir)
+	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && d.Name() == ".git":
+			return fs.SkipDir
+		case d.IsDir():
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, path)
+		files[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// TestRealRepo drives a deployed Worker: append, wait for the seal push to land in Artifacts, clone and verify it.
+func TestRealRepo(t *testing.T) {
+	l := openLedger(t, requireEnv(t, "LEDGER_IT_ENTITY"))
+	last := l.appendBatch(t, testEvents(rand.Text(), 0, realRepoEvents))
+	note := l.waitSealed(t, last.Seq+1)
+	tok := l.issueAuditToken(t)
+	proof, err := l.client.GetInclusionProof(t.Context(), l.entity, last.Seq, noteCheckpoint(t, note).Size)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	dir := filepath.Join(t.TempDir(), "repo")
 	held := writeFile(t, note)
-	keysFile := writeFile(t, string(keys))
+	keysFile := l.trustedKeysFile(t)
 	proofFile := writeFile(t, string(proofJSON(t, proof)))
 	steps := [][]string{
 		{"clone", tok.Remote, dir, "--token", tok.Token},
@@ -198,15 +284,13 @@ func TestRealRepo(t *testing.T) {
 		{"inclusion", "--seq", strconv.FormatUint(last.Seq, 10), "--proof", proofFile, "--checkpoint", held, "--keys", keysFile, "--leaf-hash", last.LeafHash},
 	}
 	for _, args := range steps {
-		if code, stdout, stderr := runCLI(t, args...); code != exitIntact {
-			t.Fatalf("%s: exit %d\n%s%s", args[0], code, stdout, stderr)
-		}
+		cliWant(t, exitIntact, args...)
 	}
 }
 
 // TestLoad reports append throughput and seal latency per batch size against a deployed Worker.
 func TestLoad(t *testing.T) {
-	l := openLedger(t, "LEDGER_LOAD_ENTITY")
+	l := openLedger(t, requireEnv(t, "LEDGER_LOAD_ENTITY"))
 	runID := rand.Text()
 	next := 0
 	// 500 = MAX_BATCH: a full batch seals at once, smaller ones wait SEAL_INTERVAL_MS
@@ -231,5 +315,62 @@ func TestLoad(t *testing.T) {
 			n, rate, latencies[loadRounds/2].Round(time.Millisecond), seal.Round(time.Millisecond))
 		// drain the backlog so the next batch size times its seal from an empty pending set
 		l.waitSealed(t, last.Seq+1)
+	}
+}
+
+// TestTamperDemo plays an attacker with Cloudflare account access on a fresh entity: forge one entry, re-sign, force-push; the witness email must expose it.
+func TestTamperDemo(t *testing.T) {
+	l := openLedger(t, "tamper-demo-"+strings.ToLower(rand.Text()[:demoIDLen]))
+	runID := rand.Text()
+	var note string
+	for i := range demoSeals {
+		last := l.appendBatch(t, testEvents(runID, i*demoSealSize, demoSealSize))
+		note = l.waitSealed(t, last.Seq+1)
+	}
+	emailed, err := l.client.ResendWitness(t.Context(), l.entity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := noteCheckpoint(t, note)
+	if emailed != held.Size {
+		t.Fatalf("witness email has size %d, held note %d", emailed, held.Size)
+	}
+	t.Logf("1. entity %s: %d events in %d seals; witness email sent for size %d root %s",
+		l.entity, held.Size, demoSeals, held.Size, encodeHash(held.Root))
+
+	heldFile := writeFile(t, note)
+	keysFile := l.trustedKeysFile(t)
+	tok := l.issueAuditToken(t)
+	dir := filepath.Join(t.TempDir(), "repo")
+	cliWant(t, exitIntact, "clone", tok.Remote, dir, "--token", tok.Token)
+	t.Logf("2. auditor clone matches the emailed checkpoint:\n%s",
+		cliWant(t, exitIntact, "compare", dir, "--checkpoint", heldFile, "--keys", keysFile))
+
+	forged := newAttacker(t).forge(t, readFiles(t, dir), demoTamperSeq)
+	writeFiles(t, dir, forged)
+	t.Logf("3. attacker edits seq %d, recomputes the roots and re-signs every later checkpoint with its own key:\n%s\n%s",
+		demoTamperSeq, gitRun(t, dir, nil, "diff", "--stat"), gitRun(t, dir, nil, "diff", "-U0", "--", entriesDir))
+
+	from := demoTamperSeq / demoSealSize * demoSealSize
+	sealed := gitRun(t, dir, nil, "log", "--format=%H", fmt.Sprintf("--grep=^seal %d-", from))
+	author := strings.Split(gitRun(t, dir, nil, "log", "-1", "--format=%an%n%ae", sealed), "\n")
+	cp := noteCheckpoint(t, forged[latest])
+	gitRun(t, dir, nil, "reset", "--soft", sealed+"~1")
+	gitRun(t, dir, nil, "add", "-A")
+	gitRun(t, dir, nil, "-c", "user.name="+author[0], "-c", "user.email="+author[1], "commit", "--quiet",
+		"-m", fmt.Sprintf("seal %d-%d size=%d root=%s", from, cp.Size-1, cp.Size, encodeHash(cp.Root)))
+	t.Logf("4. attacker rewrites history from seal %d- and force-pushes with a wrangler-minted write token:\n%s",
+		from, gitRun(t, dir, cloneEnv(issueWriteToken(t, l.repo)), "push", "--force", "origin", "HEAD:main"))
+
+	fresh := filepath.Join(t.TempDir(), "repo")
+	cliWant(t, exitIntact, "clone", tok.Remote, fresh, "--token", tok.Token)
+	t.Logf("5. the repo alone checks intact: it trusts the attacker key it carries\n%s", cliWant(t, exitIntact, "check", fresh))
+	pinned := cliWant(t, exitTampered, "check", fresh, "--keys", keysFile)
+	t.Logf("6. the operator's published keys reject the re-signed checkpoints:\n%s", pinned)
+	compared := cliWant(t, exitTampered, "compare", fresh, "--checkpoint", heldFile, "--keys", keysFile)
+	t.Logf("7. the emailed checkpoint exposes the rewrite:\n%s", compared)
+	want := fmt.Sprintf("first bad seq %d", from)
+	if !strings.Contains(pinned, want) || !strings.Contains(compared, want) || !strings.Contains(compared, codeHeldMismatch) {
+		t.Fatalf("want %q in both reports and %s in compare", want, codeHeldMismatch)
 	}
 }
