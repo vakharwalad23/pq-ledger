@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { LedgerError } from "./errors.ts";
+import { type TestKeyVector, type TestKeys, testKeys } from "./test-keys.ts";
 
 export interface TempRepo extends Disposable {
   readonly git: (
@@ -23,4 +25,19 @@ export function tempBareRepo(): TempRepo {
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+export function vectorTestKeys(): TestKeys {
+  const path = join(
+    import.meta.dirname,
+    "../../../../testdata/vectors/signed-note.json",
+  );
+  const vector = JSON.parse(readFileSync(path, "utf8")) as {
+    jwk: TestKeyVector;
+  };
+  return testKeys(vector.jwk);
+}
+
+export function hasCode(code: LedgerError["code"]): (err: unknown) => boolean {
+  return (err) => err instanceof LedgerError && err.code === code;
 }

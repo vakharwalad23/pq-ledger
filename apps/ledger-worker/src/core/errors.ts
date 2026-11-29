@@ -4,6 +4,7 @@ type LedgerErrorCode =
   | "missing_git_tree"
   | "git_push_http"
   | "invalid_config"
+  | "key_mismatch"
   | "invalid_event"
   | "invalid_entity_id"
   | "invalid_email"
