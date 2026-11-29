@@ -23,27 +23,8 @@ import {
   newEntity,
   provisionIn,
   readText,
+  seedKeys,
 } from "./support.ts";
-
-interface SecretAdmin {
-  create(value: string): Promise<string>;
-}
-
-// miniflare's local secret exposes this admin method; it is not on the binding type
-const SECRET_ADMIN_METHOD = "SecretsStoreSecret::admin_api";
-
-async function seedSecret(
-  binding: SecretsStoreSecret,
-  value: string,
-): Promise<void> {
-  const methods = binding as unknown as Record<
-    string,
-    () => Promise<SecretAdmin>
-  >;
-  const admin = methods[SECRET_ADMIN_METHOD];
-  if (admin === undefined) throw new Error("no local secrets admin api");
-  await (await admin()).create(value);
-}
 
 function storedMeta(stub: Stub): Promise<Record<string, string>> {
   return runInDurableObject(stub, (_: LedgerDO, state) =>
@@ -180,12 +161,7 @@ describe("provisionLedger", () => {
 });
 
 describe("LedgerDO.init", () => {
-  beforeAll(async () => {
-    const [mldsa = "", ed25519 = ""] = keys.privateJwks;
-    await seedSecret(env.KEYS_JSON, keys.manifestJson);
-    await seedSecret(env.MLDSA_PRIVATE_KEY, mldsa);
-    await seedSecret(env.ED25519_PRIVATE_KEY, ed25519);
-  });
+  beforeAll(seedKeys);
 
   it("provisions over RPC with keys read from Secrets Store", async () => {
     const { entityId, stub } = newEntity();

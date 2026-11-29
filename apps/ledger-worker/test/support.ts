@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { adminSecretsStore, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect } from "vitest";
 import signedNoteVectors from "../../../testdata/vectors/signed-note.json";
@@ -66,4 +66,17 @@ export function expectRejection(
   code: string,
 ): Promise<void> {
   return expect(Promise.resolve(call)).rejects.toMatchObject({ code });
+}
+
+// DO-level calls read keys from Secrets Store; the vector keys match KEY_NAME set in vitest.config.ts
+export async function seedKeys(): Promise<void> {
+  const [mldsa = "", ed25519 = ""] = keys.privateJwks;
+  const secrets = [
+    [env.KEYS_JSON, keys.manifestJson],
+    [env.MLDSA_PRIVATE_KEY, mldsa],
+    [env.ED25519_PRIVATE_KEY, ed25519],
+  ] as const;
+  for (const [binding, value] of secrets) {
+    await adminSecretsStore(binding).create(value);
+  }
 }
