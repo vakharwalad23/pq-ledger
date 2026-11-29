@@ -1,5 +1,21 @@
 import { createHmac } from "node:crypto";
-import type { Receipt } from "@pq-ledger/crypto-ts";
+import {
+  type Receipt,
+  asHash32,
+  canonicalJson,
+  dataHash,
+  fromBase64,
+  leafHash,
+  merkleRoot,
+  toBase64,
+  verifyInclusion,
+} from "@pq-ledger/crypto-ts";
+import {
+  LedgerClient,
+  LedgerClientError,
+  type LedgerEvent,
+  type PayloadMode,
+} from "@pq-ledger/sdk-ts";
 import { adminSecretsStore, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -58,6 +74,15 @@ function event(entityId: string, n: number): Record<string, unknown> {
     entity_id: entityId,
     ts: n,
   };
+}
+
+function sdkClient(payloadMode: PayloadMode): LedgerClient {
+  return new LedgerClient({
+    baseUrl: HOST,
+    hmacSecret: HMAC_SECRET,
+    payloadMode,
+    fetch: (url, init) => exports.default.fetch(url, init),
+  });
 }
 
 describe("public api", () => {
@@ -126,6 +151,61 @@ describe("public api", () => {
       type: "other",
     });
     expect(conflict.status).toBe(409);
+  });
+
+  it("serves the TypeScript SDK end to end", async () => {
+    const id = `sdk-${crypto.randomUUID()}`;
+    const client = sdkClient("full");
+    const ev: LedgerEvent = {
+      event_id: "sdk-0",
+      type: "record_created",
+      ts: 1,
+      data: { record: 7 },
+    };
+
+    expect(await client.init(id, WITNESS)).toMatchObject({
+      repo: `entity-${id}`,
+    });
+    const first = await client.append(id, ev);
+    expect(await client.append(id, ev)).toEqual(first);
+    const batch = await client.appendBatch(id, [
+      { ...ev, event_id: "sdk-1" },
+      { ...ev, event_id: "sdk-2" },
+    ]);
+    expect(batch.map(({ seq }) => seq)).toEqual([1, 2]);
+    expect(await client.getCheckpoint(id)).toContain(`${id}\n`);
+
+    const leaves = [first, ...batch].map(({ leaf_hash }) =>
+      asHash32(fromBase64(leaf_hash)),
+    );
+    const proof = await client.getInclusionProof(id, 1, 3);
+    expect(proof.leaf_hash).toBe(batch[0]?.leaf_hash);
+    expect(
+      verifyInclusion(
+        asHash32(fromBase64(proof.leaf_hash)),
+        1,
+        3,
+        proof.proof.map((h) => asHash32(fromBase64(h))),
+        merkleRoot(leaves),
+      ),
+    ).toBe(true);
+
+    const hashOnly = { ...ev, event_id: "sdk-3" };
+    const sent = {
+      ...hashOnly,
+      entity_id: id,
+      data: { sha256: dataHash({ record: 7 }) },
+    };
+    const receipt = await sdkClient("hash_only").append(id, hashOnly);
+    expect(receipt.leaf_hash).toBe(
+      toBase64(leafHash(new TextEncoder().encode(canonicalJson(sent)))),
+    );
+
+    const conflict = await client
+      .append(id, { ...ev, type: "other" })
+      .catch((err: unknown) => err);
+    expect(conflict).toBeInstanceOf(LedgerClientError);
+    expect(conflict).toMatchObject({ code: "event_id_conflict", status: 409 });
   });
 
   it("issues, lists and revokes audit tokens, recorded in the admin ledger", async () => {
