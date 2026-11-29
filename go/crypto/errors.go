@@ -7,6 +7,7 @@ import (
 
 // sentinel texts equal the crypto-ts CryptoError codes so both ports report failures alike
 var (
+	ErrInvalidJSON  = errors.New("invalid_json")
 	ErrInvalidRange = errors.New("invalid_range")
 )
 
