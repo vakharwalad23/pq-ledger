@@ -1,0 +1,49 @@
+{
+  "description": "RFC 8785 (JCS) canonical JSON. input is JSON text; canonical is the exact expected output. invalid inputs must be rejected.",
+  "valid": [
+    {
+      "name": "rfc8785 section 3.2.2 example",
+      "input": "{\"numbers\": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001], \"string\": \"\\u20ac$\\u000F\\u000aA'\\u0042\\u0022\\u005c\\\\\\\"\\/\", \"literals\": [null, true, false]}",
+      "canonical": "{\"literals\":[null,true,false],\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"\u20ac$\\u000f\\nA'B\\\"\\\\\\\\\\\"/\"}"
+    },
+    {
+      "name": "rfc8785 section 3.2.3 key sort by utf-16 code units",
+      "input": "{\"\\u20ac\":\"Euro Sign\",\"\\r\":\"Carriage Return\",\"\\ufb33\":\"Hebrew Letter Dalet With Dagesh\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Emoji: Grinning Face\",\"\\u0080\":\"Control\",\"\\u00f6\":\"Latin Small Letter O With Diaeresis\"}",
+      "canonical": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\u0080\":\"Control\",\"\u00f6\":\"Latin Small Letter O With Diaeresis\",\"\u20ac\":\"Euro Sign\",\"\ud83d\ude00\":\"Emoji: Grinning Face\",\"\ufb33\":\"Hebrew Letter Dalet With Dagesh\"}"
+    },
+    {
+      "name": "es6 number serialization",
+      "input": "[0, -0, 1E30, 4.50, 2e-3, 1e-7, 0.000001, 1e21, 1e20, 5e-324, -5e-324, 1.7976931348623157e308, 9007199254740993, 1e23, 999999999999999700000, 333333333.33333329, 1424953923781206.25, -0.0000033333333333333333]",
+      "canonical": "[0,0,1e+30,4.5,0.002,1e-7,0.000001,1e+21,100000000000000000000,5e-324,-5e-324,1.7976931348623157e+308,9007199254740992,1e+23,999999999999999700000,333333333.3333333,1424953923781206.2,-0.0000033333333333333333]"
+    },
+    {
+      "name": "string escaping",
+      "input": "[\"\\u0000\\u0001\\u001f\\u007f\", \"\\\"\\\\\\/\", \"\\b\\f\\n\\r\\t\", \"\\u2028\\u2029\", \"\\ud83d\\ude00\", \"A\\u00e9\"]",
+      "canonical": "[\"\\u0000\\u0001\\u001f\u007f\",\"\\\"\\\\/\",\"\\b\\f\\n\\r\\t\",\"\u2028\u2029\",\"\ud83d\ude00\",\"A\u00e9\"]"
+    },
+    {
+      "name": "whitespace removed, nested objects sorted, array order kept",
+      "input": "{ \"b\" : [ ] ,\n \"a\" : { } , \"c\" : [ { \"z\" : 1 , \"y\" : [ true , null ] } ] }",
+      "canonical": "{\"a\":{},\"b\":[],\"c\":[{\"y\":[true,null],\"z\":1}]}"
+    },
+    {
+      "name": "prefix and case ordering",
+      "input": "{\"aa\":1,\"a\":2,\"b\":3,\"A\":4,\"\":5}",
+      "canonical": "{\"\":5,\"A\":4,\"a\":2,\"aa\":1,\"b\":3}"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "lone high surrogate in string",
+      "input": "{\"a\":\"\\ud800\"}"
+    },
+    {
+      "name": "lone low surrogate in key",
+      "input": "{\"\\udc00\":1}"
+    },
+    {
+      "name": "reversed surrogate pair",
+      "input": "[\"\\ude00\\ud83d\"]"
+    }
+  ]
+}

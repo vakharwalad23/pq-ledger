@@ -1,0 +1,13 @@
+{
+  "name": "@pq-ledger/keygen",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "keygen": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "typecheck": "tsc",
+    "test": "node --test --disable-warning=ExperimentalWarning \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@pq-ledger/crypto-ts": "workspace:*"
+  }
+}

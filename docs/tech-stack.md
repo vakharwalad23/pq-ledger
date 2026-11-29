@@ -8,85 +8,315 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | compatibility_date: TBD |
+| Version | compatibility_date 2026-11-28 |
 | Used in | apps/ledger-worker |
 | Why | edge API, bindings to DO/Artifacts/Email/Secrets |
 | How used | fetch handler, RPC to DO |
 | Alternatives considered | none (platform choice) |
 | What breaks if changed | everything runtime-side |
-| Status | GA |
-| Added | (planned) |
+| Status | GA, Workers Paid |
+| Added | 2026-11-28 |
 
 ### Durable Objects (SQLite backend)
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
+| Version | migration tag `v1` (`new_sqlite_classes: [LedgerDO]`) |
 | Used in | apps/ledger-worker (LedgerDO) |
 | Why | single-writer per entity, strong ordering, alarms |
-| How used | `ctx.storage.sql`, `transactionSync`, alarms |
+| How used | binding `LEDGER`, `idFromName(entity_id)`; `ctx.storage.sql` schema in `blockConcurrencyWhile`, append in `transactionSync`; single alarm (`getAlarm`/`setAlarm`) drives the seal job, never throws |
 | Alternatives considered | D1 (no per-entity single writer) |
 | What breaks if changed | seq ordering guarantees |
 | Status | GA |
-| Added | (planned) |
+| Added | 2026-11-28 |
 
 ### Cloudflare Artifacts
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
-| Used in | adapters/artifacts, go/cmd/ledger-verify |
+| Version | namespace `ledger`; local simulator needs wrangler >= 4.163.0 and git >= 2.32 |
+| Used in | apps/ledger-worker, go/cmd/ledger-verify (planned) |
 | Why | per-entity git repos, scoped tokens, git clone for auditors |
-| How used | binding create/get/createToken; writes via git push |
+| How used | binding `ARTIFACTS`: `init` uses create (ALREADY_EXISTS -> get), revokeToken (creation token), info (remote), log (HEAD), readFile (adopt checkpoint 0), createToken("write", 300) per push; readTree for seal base trees (planned); writes via raw receive-pack `POST <remote>/git-receive-pack` with `Bearer` write token |
 | Alternatives considered | R2 + custom format |
 | What breaks if changed | repo layout, auditor workflow |
-| Status | beta |
-| Added | (planned) |
+| Status | open beta; Workers Paid required (deploy fails 10403 on Free); namespace created implicitly with first repo; no jurisdiction option; prod push from deployed DO proven 2026-11-28 (create ~1.2 s, push ~60-290 ms); local simulator push proven 2026-11-29; local simulator runs in vitest (create, ALREADY_EXISTS, log, readFile, push all exercised by `test/provision.test.ts`) |
+| Added | 2026-11-28 |
 
 ### Email Service
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
-| Used in | adapters/email |
+| Version | `send_email` binding |
+| Used in | apps/ledger-worker |
 | Why | witness checkpoint delivery |
-| How used | send binding |
+| How used | binding `EMAIL`, `env.EMAIL.send({ to, from, subject, text })` (planned) |
 | Alternatives considered | third-party SMTP API |
 | What breaks if changed | witness delivery |
-| Status | beta |
-| Added | (planned) |
+| Status | open beta; `wrangler email sending enable <domain>`, DNS records added manually from `dns get` |
+| Added | 2026-11-28 |
 
 ### Secrets Store
 | Field | Value |
 |---|---|
 | Kind | CF product |
-| Version | - |
-| Used in | adapters/secrets |
+| Version | `secrets_store_secrets` bindings |
+| Used in | apps/ledger-worker |
 | Why | signing keys and HMAC secret off code and DO storage |
-| How used | binding get at call time |
+| How used | one binding per secret, `await env.X.get()` at call time; `KEYS_JSON` holds keygen `keys/keys.json` next to the two private JWKs; values piped from file into `wrangler secrets-store secret create` (`--remote` for prod, omit for local) |
 | Alternatives considered | wrangler secrets |
 | What breaks if changed | signing, auth |
-| Status | TBD |
-| Added | (planned) |
+| Status | open beta; 64 KB per secret, 100 secrets and 1 store per account (`default_secrets_store`); 5 bindings; prod `KEYS_JSON` secret not yet created |
+| Added | 2026-11-28 |
 
 ### Compat flag: webcrypto_modern_algorithms
 | Field | Value |
 |---|---|
 | Kind | compat flag |
-| Version | - |
-| Used in | apps/ledger-worker, tools/keygen |
-| Why | native ML-DSA-65 in Web Crypto |
-| How used | `crypto.subtle.sign("ML-DSA-65", ...)` |
+| Version | opt-in, no default date |
+| Used in | apps/ledger-worker |
+| Why | native ML-DSA-65 in Web Crypto, JWK `kty: AKP` |
+| How used | `crypto.subtle.importKey("jwk", ..., "ML-DSA-65")`, `sign` |
 | Alternatives considered | WASM ML-DSA |
 | What breaks if changed | checkpoint signing |
-| Status | opt-in |
-| Added | (planned) |
+| Status | opt-in; Node-exported keygen JWKs verified to import and sign in workerd |
+| Added | 2026-11-28 |
+
+### Compat flag: nodejs_compat
+| Field | Value |
+|---|---|
+| Kind | compat flag |
+| Version | - |
+| Used in | apps/ledger-worker (and packages/crypto-ts when bundled into it) |
+| Why | sync `node:crypto` `createHash` for crypto-ts Merkle hashing inside `transactionSync`; git push module: `createHash("sha1")`, `node:zlib` `deflateSync`, `node:buffer` |
+| How used | enabled in wrangler.jsonc |
+| Alternatives considered | Web Crypto `digest` (async, cannot run in `transactionSync`) |
+| What breaks if changed | crypto-ts hashing in the Worker; git push module |
+| Status | GA |
+| Added | 2026-11-28 |
+
+## Runtime and tooling
+
+### Node.js
+| Field | Value |
+|---|---|
+| Kind | runtime |
+| Version | >= 24 (`engines`), dev on 24.17.0 |
+| Used in | tools/keygen, packages/crypto-ts tests |
+| Why | runs `.ts` directly (type stripping), Web Crypto ML-DSA-65 + Ed25519, `node:crypto` sync SHA-256, `node --test` |
+| How used | `node src/main.ts`, `node --test`; crypto-ts imports `node:crypto` `createHash` |
+| Alternatives considered | tsx/ts-node (extra dep), Worker-local keygen |
+| What breaks if changed | Node < 24.7 has no ML-DSA in Web Crypto; ML-DSA is still experimental (warning suppressed) |
+| Status | GA (ML-DSA experimental) |
+| Added | 2026-11-28 |
+
+### pnpm
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 10.33.0 (`packageManager`) |
+| Used in | repo root |
+| Why | workspaces, strict node_modules |
+| How used | `pnpm-workspace.yaml`; `includeWorkspaceRoot` so `pnpm -r lint` runs root lint; `onlyBuiltDependencies: esbuild, workerd` |
+| Alternatives considered | npm workspaces |
+| What breaks if changed | install, recursive scripts |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### wrangler
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 4.169.0 |
+| Used in | apps/ledger-worker |
+| Why | dev, deploy, `wrangler types` for `Env` |
+| How used | `wrangler types --strict-vars=false` in `typecheck`; output gitignored |
+| Alternatives considered | cf CLI |
+| What breaks if changed | Artifacts local simulator needs >= 4.163.0 |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### git (CLI)
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | >= 2.32, dev on 2.53.0 |
+| Used in | apps/ledger-worker tests, Artifacts local simulator |
+| Why | real git as oracle for objects, pack and receive-pack |
+| How used | `mktree`, `hash-object`, `receive-pack --stateless-rpc`, `fsck --strict` in temp bare repos |
+| Alternatives considered | fixed byte vectors only (would not catch protocol drift) |
+| What breaks if changed | worker tests fail without git on PATH |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### TypeScript
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 6.0.3 |
+| Used in | all TS packages (`tsconfig.base.json`) |
+| Why | strict typing; `erasableSyntaxOnly` so Node can strip types |
+| How used | `tsc` (noEmit) per package; ledger-worker sets `resolveJsonModule` so tests import `testdata/vectors/*.json` |
+| Alternatives considered | 7.0.2 (typescript-eslint supports `<6.1` only) |
+| What breaks if changed | typescript-eslint peer range |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### ESLint + typescript-eslint
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | eslint 10.16.0, typescript-eslint 8.74.0 |
+| Used in | repo root `eslint.config.js` |
+| Why | `strictTypeChecked`, incl. `no-floating-promises` |
+| How used | `pnpm -r lint`; `node:test` `test()` allowed as known-safe call |
+| Alternatives considered | Biome (no type-aware floating promise rule) |
+| What breaks if changed | lint gate |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### Prettier
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 3.10.1 |
+| Used in | repo root |
+| Why | formatting gate |
+| How used | `prettier --check .`; `*.md` and lockfile ignored |
+| Alternatives considered | none |
+| What breaks if changed | formatting diffs |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### @types/node
+| Field | Value |
+|---|---|
+| Kind | library |
+| Version | 24.19.4 |
+| Used in | packages/crypto-ts, tools/keygen, apps/ledger-worker (alongside generated workers types) |
+| Why | Node + Web Crypto types matching Node 24 |
+| How used | `"types": ["node"]` |
+| Alternatives considered | none |
+| What breaks if changed | typecheck |
+| Status | GA |
+| Added | 2026-11-28 |
+
+### vitest
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 4.1.12 |
+| Used in | apps/ledger-worker (`test/`, `vitest.config.ts`) |
+| Why | runner required by the Workers test plugin |
+| How used | `vitest run` after `node --test` in the worker `test` script; `include: test/**/*.test.ts` keeps node tests out |
+| Alternatives considered | 5.1.2 (released 2026-11-25, too new); `node --test` alone (cannot run workerd) |
+| What breaks if changed | plugin peer range `^4.1.0 \|\| ^5.0.0` |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### @cloudflare/vitest-plugin
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | 1.10.0 (miniflare 5.20261127.0-beta, same as wrangler 4.169.0) |
+| Used in | apps/ledger-worker DO tests |
+| Why | runs LedgerDO in workerd with real SQLite, `transactionSync` and RPC |
+| How used | `cloudflareTest({ wrangler: { configPath }, miniflare: { bindings: { KEY_NAME } } })` loads the full wrangler config, `KEY_NAME` overridden with the `signed-note.json` test key name; `env` from `cloudflare:workers`, `runInDurableObject` from `cloudflare:test`; types via `@cloudflare/vitest-plugin/types`; local secrets seeded with `adminSecretsStore` from `cloudflare:test`; alarms run with `runDurableObjectAlarm` |
+| Alternatives considered | `@cloudflare/vitest-pool-workers` 0.23.0 (deprecated rename, bundles wrangler 4.124 / older miniflare); `node:sqlite` shim (not workerd) |
+| What breaks if changed | DO tests; wrap RPC calls in `Promise.resolve` before `expect().rejects`, or property reads on the `RpcPromise` proxy start pipelined calls whose rejections fail the run as unhandled; an alarm set to now fires on its own in tests, so assert its effect (`vi.waitFor`), not `getAlarm` |
+| Status | GA (miniflare dependency is a beta build) |
+| Added | 2026-11-29 |
+
+### Go
+| Field | Value |
+|---|---|
+| Kind | runtime |
+| Version | toolchain 1.26 (dev on 1.26.0); `go/go.mod` declares `go 1.25.0` (`go mod init` default, circl minimum) |
+| Used in | go/ (single module `github.com/vakharwalad23/pq-ledger/go`) |
+| Why | verifier CLI and Go SDK need a native, byte-identical port of crypto-ts |
+| How used | `cd go && go vet ./... && go test -race ./...` |
+| Alternatives considered | none (Go is the verifier language) |
+| What breaks if changed | `go.mod` go line < 1.25 breaks circl; stdlib `crypto/mldsa` not public in 1.26 |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### staticcheck
+| Field | Value |
+|---|---|
+| Kind | tool |
+| Version | honnef.co/go/tools v0.8.2 |
+| Used in | go/ |
+| Why | Go lint required by clean-code and go rules |
+| How used | `cd go && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` (not in go.mod; a binary built with Go < 1.25 cannot load the module) |
+| Alternatives considered | golangci-lint (not installed, more config) |
+| What breaks if changed | lint findings only |
+| Status | GA |
+| Added | 2026-11-29 |
 
 ## Libraries
 
-(planned: isomorphic-git, zod, Go ML-DSA, Go slog, vitest-pool-workers)
+### github.com/cloudflare/circl
+| Field | Value |
+|---|---|
+| Kind | library |
+| Version | v1.6.5 (pinned in go/go.mod) |
+| Used in | go/crypto |
+| Why | ML-DSA-65 (FIPS 204) in Go; stdlib has only `crypto/internal/fips140/mldsa` in Go 1.26 |
+| How used | `sign/mldsa/mldsa65`: `PublicKey.UnmarshalBinary`, `Verify(pk, msg, nil, sig)`, `NewKeyFromSeed` (JWK `priv` seed), `SignTo(..., randomized=true)`; empty context, pure ML-DSA |
+| Alternatives considered | stdlib `crypto/mldsa` (not exposed yet), `x/mod/sumdb/note` for notes (drops duplicate signatures, loose base64) |
+| What breaks if changed | Go ML-DSA-65 sign/verify; swap to stdlib when public, keep the shared vectors green |
+| Status | GA |
+| Added | 2026-11-29 |
+
+### golang.org/x/sys
+| Field | Value |
+|---|---|
+| Kind | library |
+| Version | v0.47.0 (indirect) |
+| Used in | go/ (via circl `simd/keccakf1600`) |
+| Why | circl CPU feature detection |
+| How used | not imported directly |
+| Alternatives considered | none (transitive) |
+| What breaks if changed | circl build |
+| Status | GA |
+| Added | 2026-11-29 |
+
+(planned: zod, Go slog)
 
 ## Change log
 
 | Date | Item | Action | Version | Reason |
 |---|---|---|---|---|
+| 2026-11-28 | Cloudflare Workers | added | - -> compat 2026-11-28 | ledger-worker |
+| 2026-11-28 | Durable Objects | added | - -> migration v1 | LedgerDO binding |
+| 2026-11-28 | Artifacts | added | - -> binding | per-entity repos |
+| 2026-11-28 | Email Service | added | - -> send_email | witness email |
+| 2026-11-28 | Secrets Store | added | - -> 4 bindings | keys, HMAC, admin token |
+| 2026-11-28 | webcrypto_modern_algorithms | added | - -> on | ML-DSA-65 |
+| 2026-11-28 | nodejs_compat | added | - -> on | isomorphic-git |
+| 2026-11-28 | Node.js | added | - -> >=24 | keygen, tests |
+| 2026-11-28 | pnpm | added | - -> 10.33.0 | workspace |
+| 2026-11-28 | wrangler | added | - -> 4.169.0 | worker tooling |
+| 2026-11-28 | TypeScript | added | - -> 6.0.3 | typecheck |
+| 2026-11-28 | eslint, typescript-eslint | added | - -> 10.16.0, 8.74.0 | lint |
+| 2026-11-28 | prettier | added | - -> 3.10.1 | format |
+| 2026-11-28 | @types/node | added | - -> 24.19.4 | Node types |
+| 2026-11-28 | nodejs_compat | new use | on | crypto-ts sync SHA-256 via `node:crypto` |
+| 2026-11-28 | isomorphic-git | dropped (planned) | - | raw receive-pack, zero deps (S03) |
+| 2026-11-28 | nodejs_compat | new use | on | git push: sha1, `node:zlib` deflate |
+| 2026-11-28 | @types/node | new use | 24.19.4 | ledger-worker `types: ["node"]` |
+| 2026-11-28 | git (CLI) | added | - -> >=2.32 | worker test oracle |
+| 2026-11-29 | Go | added | - -> 1.26 (module go 1.25.0) | go/crypto |
+| 2026-11-29 | github.com/cloudflare/circl | added | - -> v1.6.5 | Go ML-DSA-65 |
+| 2026-11-29 | golang.org/x/sys | added | - -> v0.47.0 | indirect via circl |
+| 2026-11-29 | staticcheck | added | - -> v0.8.2 | Go lint via go run |
+| 2026-11-29 | vitest | added | - -> 4.1.12 | worker DO tests |
+| 2026-11-29 | @cloudflare/vitest-plugin | added | - -> 1.10.0 | DO tests in workerd |
+| 2026-11-29 | @pq-ledger/crypto-ts | new use | workspace | ledger-worker imports crypto-ts (LedgerDO append, proofs) |
+| 2026-11-29 | Secrets Store | upgraded | 4 -> 5 bindings | `KEYS_JSON` manifest for `init` |
+| 2026-11-29 | Artifacts | new use | binding | `init`: create/get/revokeToken/info/log/readFile/createToken |
+| 2026-11-29 | var GIT_AUTHOR_EMAIL | added | - -> `ledger@dhruvvakharwala.dev` | ledger-bot commit author email |
+| 2026-11-29 | TypeScript | config | resolveJsonModule on (ledger-worker) | tests import shared vectors |
+| 2026-11-29 | @cloudflare/vitest-plugin | config | KEY_NAME override, local secrets seeding | DO-level `init` test |
+| 2026-11-29 | Durable Objects | new use | alarms | seal job (S06) |
+| 2026-11-29 | @cloudflare/vitest-plugin | config | `adminSecretsStore`, `runDurableObjectAlarm` | replace internal secrets method; alarm tests |

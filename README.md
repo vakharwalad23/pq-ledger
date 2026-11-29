@@ -14,17 +14,56 @@ Per-entity audit ledger on Cloudflare. Every entity gets its own git repo (Cloud
 
 - Cloudflare account, Workers Paid
 - Wrangler CLI
-- Node 22+, pnpm
+- Node 24+, pnpm
 - Go 1.26+
+- git 2.32+ (worker tests, Artifacts local simulator)
 
-## Setup
+## Setup (local)
 
 ```
-cp apps/ledger-worker/.dev.vars.example apps/ledger-worker/.dev.vars
 cp .env.example .env
 pnpm install
-cd apps/ledger-worker && wrangler dev
+pnpm -r typecheck        # also generates apps/ledger-worker/worker-configuration.d.ts
+pnpm -r lint
+pnpm -r test
+cd go && go vet ./... && go test -race ./...
+cd apps/ledger-worker && pnpm dev
 ```
+
+## Generate signing keys
+
+```
+cd tools/keygen
+pnpm keygen --name <KEY_NAME> [--out out] [--valid-from <ISO date>]
+pnpm keygen --name <NEW_KEY_NAME> --out out-k2 --rotate out/keys/keys.json
+```
+
+- `--out` must not exist; keygen never overwrites keys.
+- Output: `private-mldsa65.jwk`, `private-ed25519.jwk` (mode 0600, gitignored), `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub`, `keys/keys.json`, `rotation.json` (rotate only).
+- `<KEY_NAME>` must match `KEY_NAME` in `apps/ledger-worker/wrangler.jsonc`; no spaces or `+`.
+- Load both private JWKs and `keys/keys.json` into Secrets Store (below); on rotation update all three. The worker refuses to sign (`key_mismatch`) unless the private keys are the active keys in `KEYS_JSON`.
+
+## Secrets (local and remote)
+
+Pipe values from files so they never land in shell history. Omit `--remote` for local dev (stored in `.wrangler/state`).
+
+```
+cd apps/ledger-worker
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name MLDSA_PRIVATE_KEY --scopes workers [--remote] < ../../tools/keygen/out/private-mldsa65.jwk
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name ED25519_PRIVATE_KEY --scopes workers [--remote] < ../../tools/keygen/out/private-ed25519.jwk
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name KEYS_JSON --scopes workers [--remote] < ../../tools/keygen/out/keys/keys.json
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name API_HMAC_SECRET --scopes workers [--remote]
+pnpm exec wrangler secrets-store secret create <STORE_ID> --name ADMIN_TOKEN --scopes workers [--remote]
+```
+
+## Provision Cloudflare resources
+
+1. Workers Paid plan (Artifacts binding fails deploy on Free: code 10403); `pnpm exec wrangler login`.
+2. Secrets Store (one per account): `pnpm exec wrangler secrets-store store list --remote`, or `store create ledger --remote` if none; put its ID in every `store_id`; load the 5 secrets above with `--remote`.
+3. Artifacts: namespace `ledger` is created with its first repo (no create command); check with `pnpm exec wrangler artifacts namespaces get ledger`.
+4. Email: `pnpm exec wrangler email sending enable <your-domain>`; add the records from `pnpm exec wrangler email sending dns get <your-domain>` to the zone (not added automatically).
+5. `wrangler.jsonc`: `ORIGIN_PREFIX`, `KEY_NAME`, `GIT_AUTHOR_EMAIL`, `routes` custom domain, `allowed_sender_addresses`.
+6. `pnpm deploy` from `apps/ledger-worker`.
 
 ## Verify a ledger
 
