@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { hasCode } from "../core/test-support.ts";
+import { hasCode, loadVector } from "../core/test-support.ts";
 import {
   SIG_HEADER,
   type SignedRequest,
@@ -39,6 +39,34 @@ test("hmac accepts a fresh signature over ts, method, target and body", () => {
   assert.equal(checkHmac(SECRET, signed(NOW_S), NOW_MS), null);
   assert.equal(checkHmac(SECRET, signed(NOW_S - 300), NOW_MS), null);
   assert.equal(checkHmac(SECRET, signed(NOW_S + 300), NOW_MS), null);
+});
+
+test("hmac accepts the shared sdk request signature vectors", () => {
+  const { request_sig: cases } = loadVector("sdk") as {
+    request_sig: readonly {
+      name: string;
+      secret: string;
+      ts: string;
+      method: string;
+      target: string;
+      body: string;
+      sig: string;
+    }[];
+  };
+  assert.ok(cases.length > 0);
+  for (const c of cases) {
+    const request: SignedRequest = {
+      method: c.method,
+      target: c.target,
+      body: new TextEncoder().encode(c.body),
+      headers: new Headers({ [TS_HEADER]: c.ts, [SIG_HEADER]: c.sig }),
+    };
+    assert.equal(
+      checkHmac(c.secret, request, Number(c.ts) * 1000),
+      null,
+      c.name,
+    );
+  }
 });
 
 test("hmac rejects skew beyond 300 s either way", () => {

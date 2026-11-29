@@ -115,7 +115,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | runtime |
 | Version | >= 24 (`engines`), dev on 24.17.0 |
-| Used in | tools/keygen, packages/crypto-ts tests |
+| Used in | tools/keygen, packages/crypto-ts + packages/sdk-ts tests |
 | Why | runs `.ts` directly (type stripping), Web Crypto ML-DSA-65 + Ed25519, `node:crypto` sync SHA-256, `node --test` |
 | How used | `node src/main.ts`, `node --test`; crypto-ts imports `node:crypto` `createHash` |
 | Alternatives considered | tsx/ts-node (extra dep), Worker-local keygen |
@@ -206,7 +206,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 |---|---|
 | Kind | library |
 | Version | 24.19.4 |
-| Used in | packages/crypto-ts, tools/keygen, apps/ledger-worker (alongside generated workers types) |
+| Used in | packages/crypto-ts, packages/sdk-ts, tools/keygen, apps/ledger-worker (alongside generated workers types) |
 | Why | Node + Web Crypto types matching Node 24 |
 | How used | `"types": ["node"]` |
 | Alternatives considered | none |
@@ -249,7 +249,7 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | Why | verifier CLI and Go SDK need a native, byte-identical port of crypto-ts |
 | How used | `cd go && go vet ./... && go test -race ./...` |
 | Alternatives considered | none (Go is the verifier language) |
-| What breaks if changed | `go.mod` go line < 1.25 breaks circl; stdlib `crypto/mldsa` not public in 1.26 |
+| What breaks if changed | `go.mod` go line < 1.25 breaks circl (go/sdk `crypto/rand.Text` needs >= 1.24); stdlib `crypto/mldsa` not public in 1.26 |
 | Status | GA |
 | Added | 2026-11-29 |
 
@@ -341,3 +341,6 @@ Entry format: see `.claude/skills/log-dependency/SKILL.md`.
 | 2026-11-29 | zod | dropped (planned) | - | hand-written envelope guards in `core/envelope.ts`, no dep (S08) |
 | 2026-11-29 | Artifacts | new use | binding | Worker token service: read token create, listTokens, revokeToken |
 | 2026-11-29 | Secrets Store | new use | `API_HMAC_SECRET`, `ADMIN_TOKEN` | Worker auth (S08) |
+| 2026-11-29 | @pq-ledger/sdk-ts | added | - -> workspace | TS client SDK; ledger-worker devDependency for the workerd round-trip test (S09) |
+| 2026-11-29 | @pq-ledger/crypto-ts | new use | workspace | sdk-ts imports `dataHash`, `canonicalJson`, contract types |
+| 2026-11-29 | Go | new use | stdlib only | go/sdk: `net/http`, `crypto/hmac`, `crypto/rand.Text`, `math/rand/v2` (S09) |

@@ -12,3 +12,22 @@ type Receipt struct {
 	// latest signed checkpoint size when the entry was accepted; later proofs extend from it
 	PrevSize uint64 `json:"prev_size"`
 }
+
+// InclusionProofJSON mirrors crypto-ts contract.ts InclusionProof; the name InclusionProof is the proof function.
+type InclusionProofJSON struct {
+	EntityID string `json:"entity_id"`
+	Seq      uint64 `json:"seq"`
+	Size     uint64 `json:"size"`
+	LeafHash string `json:"leaf_hash"`
+	// RFC 9162 audit path, standard base64, leaf side first
+	Proof []string `json:"proof"`
+}
+
+// InitResult mirrors crypto-ts contract.ts.
+type InitResult struct {
+	// entity-<entity_id>
+	Repo string `json:"repo"`
+	// latest signed checkpoint size
+	Size    uint64 `json:"size"`
+	HeadSHA string `json:"head_sha"`
+}

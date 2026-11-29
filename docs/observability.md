@@ -54,7 +54,7 @@ Worker `request_out` level: `error` for 5xx, else `info`; auth failures add one 
 
 ## Tracing an issue
 
-1. Start from what you have: `request_id` (every API response carries it in `X-Request-Id` and in error bodies), `entity_id`, `event_id`, `seq`, or `token_id`.
+1. Start from what you have: `request_id` (every API response carries it in `X-Request-Id` and in error bodies; SDKs send one per call, reused across retries, and expose it on errors as `requestId` / `RequestID`), `entity_id`, `event_id`, `seq`, or `token_id`.
 2. `request_id` or `event_id` -> `request_in`/`append`/`append_batch` -> `entity_id`, `seq`.
    Onboarding: `entity_id` -> `init` -> `repo`, initial `commit_sha`.
 3. `entity_id` + `seq` -> `seal_ok` with from_seq <= seq <= to_seq -> `size`, `root`, `commit_sha` (same `request_id` on its `push_ok`).

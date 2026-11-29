@@ -1,6 +1,7 @@
 import {
   type ConsistencyProof,
   type InclusionProof,
+  type InitResult,
   type Receipt,
   isKeysManifest,
 } from "@pq-ledger/crypto-ts";
@@ -11,7 +12,6 @@ import type { LedgerEvent } from "../core/event.ts";
 import { verifyInstructions } from "../core/verify-text.ts";
 import { log } from "../logger.ts";
 import type { LedgerStatus } from "../service/ledger.ts";
-import type { InitResult } from "../service/provision.ts";
 import {
   DEFAULT_AUDIT_TOKEN_TTL_S,
   type TokenDeps,

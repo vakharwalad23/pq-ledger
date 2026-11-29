@@ -3,6 +3,7 @@ export { canonicalJson, type JsonValue } from "./canonical-json.ts";
 export {
   type ConsistencyProof,
   type InclusionProof,
+  type InitResult,
   type Receipt,
 } from "./contract.ts";
 export {
@@ -10,6 +11,7 @@ export {
   encodeCheckpoint,
   parseCheckpoint,
 } from "./checkpoint.ts";
+export { dataHash } from "./data-hash.ts";
 export { CryptoError } from "./errors.ts";
 export { type Hash32, asHash32, leafHash, nodeHash, sha256 } from "./hash.ts";
 export {

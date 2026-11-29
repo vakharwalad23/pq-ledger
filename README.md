@@ -84,6 +84,37 @@ curl -sS -X POST "$base/v1/entities/user-42/audit-token" -H "Authorization: Bear
 - Every issued or revoked token is recorded in the `_admin` ledger (repo `entity-_admin`); revoke with `DELETE /v1/entities/<id>/audit-tokens/<token_id>`.
 - Public: `GET /verify`, `GET /.well-known/ledger-keys.json`.
 
+## Use an SDK
+
+TypeScript (`@pq-ledger/sdk-ts`, Node 24+ or Workers):
+
+```ts
+import { LedgerClient } from "@pq-ledger/sdk-ts";
+
+const ledger = new LedgerClient({ baseUrl, hmacSecret: API_HMAC_SECRET }); // payloadMode: "hash_only" keeps data in your store
+await ledger.init("user-42", "witness@example.com");
+const receipt = await ledger.append("user-42", {
+  event_id: "order-77:v3", // stable per source change: retries reuse it
+  type: "record_updated",
+  ts: Date.now(),
+  actor: "u-9",
+  data: { order: 77, status: "paid" },
+});
+// store receipt.seq + receipt.leaf_hash next to the source record
+```
+
+Go (`github.com/vakharwalad23/pq-ledger/go/sdk`):
+
+```go
+c, err := sdk.New(sdk.Config{BaseURL: baseURL, HMACSecret: secret})
+receipt, err := c.Append(ctx, "user-42", sdk.Event{EventID: "order-77:v3", Type: "record_updated", TS: time.Now().UnixMilli(), Data: order})
+```
+
+- Methods: `init`, `append`, `appendBatch` (atomic, <= `MAX_BATCH`), `getCheckpoint` (latest signed note), `getInclusionProof(seq, size)`.
+- Retries 429, 5xx and network errors (3 attempts) with the same `event_id`; resending an `event_id` with other content fails `event_id_conflict`.
+- `hash_only`: `data` is sent as `{ "sha256": dataHash(data) }`; keep the original `data` to recompute the leaf.
+- Errors: `LedgerClientError` / `*sdk.APIError` with `code`, status and `request_id` to quote.
+
 ## Verify a ledger
 
 ```

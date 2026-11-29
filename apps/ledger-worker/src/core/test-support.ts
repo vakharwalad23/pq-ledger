@@ -27,14 +27,16 @@ export function tempBareRepo(): TempRepo {
   };
 }
 
-export function vectorTestKeys(): TestKeys {
+export function loadVector(name: string): unknown {
   const path = join(
     import.meta.dirname,
-    "../../../../testdata/vectors/signed-note.json",
+    `../../../../testdata/vectors/${name}.json`,
   );
-  const vector = JSON.parse(readFileSync(path, "utf8")) as {
-    jwk: TestKeyVector;
-  };
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+export function vectorTestKeys(): TestKeys {
+  const vector = loadVector("signed-note") as { jwk: TestKeyVector };
   return testKeys(vector.jwk);
 }
 

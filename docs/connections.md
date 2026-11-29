@@ -15,7 +15,7 @@ Auditor --ledger-verify (git clone, read token)--> Artifacts repo
 
 | From | To | Transport | Auth | Data | Failure behavior | Status |
 |---|---|---|---|---|---|---|
-| SDK | Worker | HTTPS JSON | HMAC `X-Ledger-Sig` + `X-Ledger-Ts` (see HTTP API) | event envelope -> receipt | 4xx no retry except 429; 429 and 5xx retried with the same `event_id` | Worker side built (S08); SDK (planned) |
+| SDK | Worker | HTTPS JSON | HMAC `X-Ledger-Sig` + `X-Ledger-Ts` (see HTTP API) | event envelope -> receipt | 4xx no retry except 429; 429, 5xx and network errors retried (3 attempts, jittered backoff from 200 ms), re-signed, same body + `X-Request-Id`; last failure -> `LedgerClientError` / `*APIError` (`code`, status, request id) | built (S08 Worker, S09 SDKs) |
 | Worker | LedgerDO | DO RPC, `getByName(entity_id)` | internal | event(s) or read args + request_id -> receipt(s) / proof | thrown error keeps `code` across RPC; Worker maps `code` to HTTP status (see Error map) | built (S08) |
 | Worker | LedgerDO `_admin` | DO RPC `init(_admin, ADMIN_WITNESS_EMAIL)` + `append` | internal | `token_issued` / `token_revoked` entry (see Payloads) | `token_issued` record failure -> token revoked, error to caller; `token_revoked` record failure -> error, token stays revoked | built (S08) |
 | Worker | Artifacts binding | binding | account | token service: get (never creates; missing -> `NOT_FOUND` 404), info (remote), createToken("read", ttl), listTokens, revokeToken(id) | `ArtifactsError` codes mapped (`NOT_FOUND` 404, `INVALID_TTL` 400, `UPSTREAM_UNAVAILABLE` 502, else 500) | built (S08) |
@@ -84,6 +84,20 @@ Router: `apps/ledger-worker/src/http/router.ts`.
 
 Admin routes accept `_admin` (status, audit tokens for the admin repo).
 
+SDK methods (`packages/sdk-ts` `LedgerClient`, `go/sdk` `Client`):
+
+| Method | Route | Returns |
+|---|---|---|
+| init(entityId, witnessEmail) | POST /init | `InitResult` |
+| append(entityId, event) | POST /events | `Receipt` |
+| appendBatch(entityId, events) | POST /events:batch | `Receipt[]` |
+| getCheckpoint(entityId) | GET /checkpoint (latest) | signed note text |
+| getInclusionProof(entityId, seq, size) | GET /proof/inclusion | `InclusionProof` (Go `InclusionProofJSON`) |
+
+- Config: base URL, `API_HMAC_SECRET`, payload mode (`full` default, `hash_only`), max attempts (3), per-attempt timeout 10 s (TS `timeoutMs`, Go `http.Client`), TS `fetch` injectable (service binding, tests)
+- SDK error codes besides Worker codes: `invalid_config` (Go `ErrInvalidConfig`), `network_error` (no response, status null/0), `unexpected_response` (non-JSON error body or wrong response shape)
+- App stores the receipt (`seq`, `leaf_hash`) next to its source record
+
 ## Error map (`http/errors.ts`)
 
 | Status | Codes |
@@ -120,27 +134,28 @@ Every method takes `requestId` last (logged as `request_id`). `init`, `append`, 
 
 ## Payloads
 
+- SDK `hash_only` envelope: `data` replaced by `{ "sha256": dataHash(data) }`, `dataHash` = std base64 `SHA-256(UTF-8(canonicalJson(data)))` (crypto-ts `dataHash`, Go `DataHash`); no `data` -> none sent; leaf = hash of the envelope as sent
 - Envelope (`checkEnvelope`, `core/envelope.ts`): required `event_id` (non-empty string), `type` (non-empty string, in `EVENT_TYPES` if set), `entity_id` (= path `:id`), `ts` (unix ms, safe integer >= 0); optional `actor`, `ip`, `device` (strings), `data` (any JSON); any other field -> 400 `invalid_event`
 - `AuditToken` (`service/tokens.ts`): `remote`, `token` (plaintext, only in this response), `token_id`, `expires_at` (ISO 8601)
 - `AuditTokenInfo`: `token_id`, `state` (`active`/`expired`/`revoked`), `created_at`, `expires_at`
 - Admin ledger entry (`_admin`, envelope shape): `event_id` `<type>:<token_id>`, `entity_id` `_admin`, `type` `token_issued`/`token_revoked`, `ts` unix ms, `actor` `admin`, `data` `{ entity_id, token_id }` + issued: `scope` `read`, `ttl`, `expires_at`; never the plaintext token
 - LedgerDO event input (`LedgerEvent`, `apps/ledger-worker/src/core/event.ts`): JSON object, non-empty string `event_id`, `entity_id` matching `[A-Za-z0-9._-]+`, JCS-canonicalizable (finite numbers, no lone surrogates)
 - `init` input: `entity_id` as above (`invalid_entity_id`); `witness_email` `local@domain.tld` shape, <= 254 chars (`invalid_email`)
-- `InitResult` (`apps/ledger-worker/src/service/provision.ts`): `repo` (`entity-<entity_id>`), `size` (latest checkpoint size), `head_sha` (current repo HEAD)
+- `InitResult` (crypto-ts `contract.ts`, `go/crypto/contract.go`): `repo` (`entity-<entity_id>`), `size` (latest checkpoint size), `head_sha` (current repo HEAD)
 - Seal commit (`pushSeal`, `core/repo-files.ts`): files `entries/YYYY/MM/DD/<fromSeq>-<toSeq>.jsonl` (UTC day of `sealedAt`), `checkpoints/<toSeq+1>`, `checkpoints/latest` (same signed note); parent = `head_sha`; message `seal <fromSeq>-<toSeq> size=<size> root=<b64>`; author/committer `ledger-bot <GIT_AUTHOR_EMAIL>` at `sealedAt` (whole seconds); alarm passes the saved pending seal
 - Entries JSONL line (`entriesFile`, `core/repo-files.ts`): `canonicalJson({ event?, leaf_hash, received_at, seq })` + `\n`, ordered by seq; `event` = stored canonical event (`full` mode only), so `leafHash(UTF-8(canonicalJson(event))) == leaf_hash`; `leaf_hash` std base64, `received_at` unix ms
 - `LedgerStatus` (`service/ledger.ts`): `entity_id` (null before first write), `size`, `sealed_size`, `pending` (= size - sealed_size, counts entries before `init` too), `repo`, `head_sha` (null before `init`), `last_witness_size`, `last_witness_at` (unix ms; null until a witness email is sent to the current address)
 - Witness email (`witnessMessage`, `core/witness-email.ts`): plain text from `WITNESS_FROM` to `witness_email`; subject `Your ledger checkpoint: <size> entries`; body = entity, entry count, root (std base64), the signed note unchanged, 3 verify steps (`ledger-verify clone`, `ledger-verify compare --checkpoint`), `Instructions: <VERIFY_URL>`
 - Initial repo commit: `README.md`, `keys/ledger-mldsa65.pub`, `keys/ledger-ed25519.pub` (active vkey per alg + `\n`), `keys/keys.json` (manifest, 2-space JSON + `\n`), `checkpoints/0` = `checkpoints/latest` (signed empty checkpoint, origin `ORIGIN_PREFIX + entity_id`, root `SHA-256("")`); no parents; message `init <entity_id> size=0 root=<b64>`; author/committer `ledger-bot <GIT_AUTHOR_EMAIL>`; branch `main`
 - Leaf: `leafHash(UTF-8(canonicalJson(event)))` over the whole event as received; `full` mode stores that canonical JSON as `payload`, `hash_only` stores none
-- `InclusionProof` (crypto-ts `contract.ts`): `entity_id`, `seq`, `size`, `leaf_hash`, `proof` (RFC 9162 audit path, std base64, leaf side first)
+- `InclusionProof` (crypto-ts `contract.ts`; Go `InclusionProofJSON`): `entity_id`, `seq`, `size`, `leaf_hash`, `proof` (RFC 9162 audit path, std base64, leaf side first)
 - `ConsistencyProof` (crypto-ts `contract.ts`): `entity_id`, `old_size`, `new_size`, `proof` (RFC 9162, std base64); Go types (planned, S10)
 - Receipt (`Receipt` in `packages/crypto-ts/src/contract.ts`, `go/crypto/contract.go`): `entity_id` string, `seq` 0-based leaf index, `leaf_hash` std base64, `received_at` unix ms, `prev_size` latest signed checkpoint size when accepted
 - Hashes in JSON: standard padded base64 (same as checkpoint root); shared vectors use hex
 - Merkle (RFC 9162): leaf `SHA-256(0x00 || bytes)`, node `SHA-256(0x01 || l || r)`, empty root `SHA-256("")`
 - Checkpoint body (C2SP tlog-checkpoint): `<origin>\n<size>\n<base64 root>\n` + optional `<extension>\n` lines; size decimal, no leading zeros, <= 2^53-1; root 32 bytes; every line non-empty, no control characters
 - Signed note (C2SP signed-note): `<text>` (ends in `\n`) + `\n` + one line per signature: U+2014 em dash, space, `<name> <base64(key id[4] || signature)>\n`; signed message = text bytes; ML-DSA-65 empty context; max 100 signatures
-- Shared TS/Go vectors: `testdata/vectors/{canonical-json,merkle,checkpoint,signed-note}.json`, consumed by `packages/crypto-ts` and `go/crypto` tests; `signed-note.json` `jwk` = test-only private JWKs + vkeys (signer key id must match vkey)
+- Shared TS/Go vectors: `testdata/vectors/{canonical-json,merkle,checkpoint,signed-note}.json`, consumed by `packages/crypto-ts` and `go/crypto` tests; `sdk.json`: `request_sig` (sdk-ts, go/sdk, worker `checkHmac`) + `data_hash` (crypto-ts, go/crypto); `signed-note.json` `jwk` = test-only private JWKs + vkeys (signer key id must match vkey)
 - crypto errors: TS `CryptoError.code` and Go sentinel `Err*` share texts (`invalid_json`, `invalid_encoding`, `invalid_hash`, `invalid_range`, `invalid_checkpoint`, `invalid_note`, `invalid_signature`, `invalid_key`)
 - Go JWK signer input: Web Crypto private JWK; ML-DSA-65 `{kty: AKP, alg: ML-DSA-65, pub, priv}` (`priv` = 32-byte seed), Ed25519 `{kty: OKP, crv: Ed25519, x, d}`
 - Verifier key (`keys/ledger-*.pub`, one line): `<name>+<hex key id>+<base64(sig type || public key)>`; base64 may contain `+`, split on the first two only
