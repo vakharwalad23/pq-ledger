@@ -91,9 +91,9 @@ func vectorLeaves(t *testing.T, files map[string]string) []crypto.Hash {
 	return leaves
 }
 
-func checkFiles(t *testing.T, files map[string]string, pinned []crypto.NoteVerifier) (*repoState, report) {
+func checkFiles(t *testing.T, files map[string]string, pinned []crypto.NoteVerifier, witnesses ...crypto.NoteVerifier) (*repoState, report) {
 	t.Helper()
-	s, err := checkRepo(toFS(files), pinned)
+	s, err := checkRepo(toFS(files), pinned, witnesses)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func signCheckpoint(t *testing.T, origin string, leaves []crypto.Hash, signers [
 // forge rewrites the event data at seq (leaf recomputed), re-signs every later checkpoint and trusts the attacker's key
 func (a attacker) forge(t *testing.T, files map[string]string, seq uint64) map[string]string {
 	t.Helper()
-	s, err := checkRepo(toFS(files), nil)
+	s, err := checkRepo(toFS(files), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestCheckTampered(t *testing.T) {
 			f[latest] = f[checkpoint3]
 		}, codeLatestMismatch, noSeq},
 		{"unexpected file", func(f map[string]string) {
-			f["checkpoints/5.cosig"] = "x"
+			f["checkpoints/5.bak"] = "x"
 		}, codeUnexpectedFile, noSeq},
 		{"stale pub file", func(f map[string]string) {
 			f[pubFile(algEd25519)] = "x\n"
